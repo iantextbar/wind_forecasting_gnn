@@ -8,13 +8,13 @@ Phases from data to paper. Each phase has a target window, a status and exit cri
 - **Weather and other features** are prepared in every data phase (1–5) alongside the ONS data. Node features are not all decided yet.
 
 ## Current position
-*Updated at the end of the 2026-11-24 session.*
+*Updated 2026-11-27.*
 
-Phase 1 is in progress. Bronze is built for 15 sources: the 10 ONS datasets (downloaded 2026-11-20), 3 ANEEL SIGEL tables (turbines, farms, interference regions; snapshot of 2026-11-24) and 2 INMET tables (hourly observations and station lines, 2009–2026-10; downloaded 2026-11-24). Design: D-028. Raw provenance: [`src/data/raw/SOURCES.md`](../data/raw/SOURCES.md). The ONS + SIGEL code is merged into `main` (PR #1, 2026-11-26); INMET is on branch `bronze-inmet`.
+Phase 1 is done except ERA5 (download expected to finish between 2026-11-27 and 2026-11-29) and the ONS download-date manifest. Bronze exists for 15 sources (D-028); the ONS, SIGEL and INMET code is merged into `main` (PRs #1 and #2).
 
-Still missing for phase 1: ERA5 (download expected to finish between 2026-11-27 and 2026-11-29) and a download-date manifest for the ONS files (the SIGEL snapshot has its own `manifesto.csv`).
+Phase 2 is in progress on branch `bronze_eda`. The EDA is organized by question (D-031): notebooks in `src/notebooks/`, code in `scripts.eda`, figures in `src/data/figures/`. Done: `01_time_conventions` (ONS timestamps are Brasília legal time and label the interval start, D-030 proposed).
 
-**Next session:** start phase 2 for the ONS + SIGEL stream, with the timezone convention of `din_instante` and the node definition first, since everything else depends on them. Open question for the user: how the EDA is delivered (notebooks in `src/notebooks/`, scripts with a written summary, or a report page per topic).
+**Next session:** the per-source profiling script, then `02_node_definition` (conjuntos are not stable, see the findings below) and `04_curtailment`, which may change D-020 and D-022.
 
 **Plan change (2026-11-24):** the weather data arrives later than phase 1 planned. Instead of waiting, the ONS + SIGEL stream (capacity factor, curtailment, registries, turbines) goes ahead through phases 2 and 3: bronze EDA, data decisions, silver. ERA5 and INMET join each phase when they arrive, so their work is the remaining half rather than the whole.
 
@@ -23,7 +23,7 @@ Still missing for phase 1: ERA5 (download expected to finish between 2026-11-27 
 | # | Phase | Target | Status |
 |---|---|---|---|
 | 1 | Bronze layer | Nov 23 – Nov 29 | `In progress` |
-| 2 | Bronze EDA and data decisions | Nov 25 – Dec 3 (ONS + SIGEL first) | `Not started` |
+| 2 | Bronze EDA and data decisions | Nov 25 – Dec 3 (ONS + SIGEL first) | `In progress` |
 | 3 | Silver layer | Nov 28 – Dec 6 (ONS + SIGEL first) | `Not started` |
 | 4 | Silver EDA | Dec 7 – Dec 9 | `Not started` |
 | 5 | Gold layer and infrastructure | Dec 7 – Dec 13 | `Not started` |
@@ -67,6 +67,12 @@ Start drafting the related-work, data and method sections in December, alongside
   - Whether `hora_utc` opens or closes the hour its values cover is unverified. It decides which observations are available at a forecast origin, so it is settled before silver uses INMET.
   - Station lines change between years (coordinates, altitude), so the station table has one row per station and year; silver picks positions per period. Foundation dates are text: `dd/mm/yy` from 2019, two-digit years to resolve against the 2009–2018 spelling.
   - Oddities: altitude `F`/`NULL` (read as null), `C891` in Antarctica, one file whose name's period disagrees with its rows (`B827`, 2025), an hourly mean wind speed of up to 43.4 m/s.
+- **Findings from the bronze EDA (2026-11-27):**
+  - **Time convention:** ONS timestamps are Brasília legal time (daylight saving until 2019) and label the interval start. Evidence and limits: D-030, notebook `01_time_conventions`.
+  - **Curtailment grew enormously:** 1.0% of node half-hours in 2021 (Oct–Dec), 9.0% in 2023, 24.1% in 2024, about 40% in 2025–2026; estimated energy lost from 0.15% to about 20%. Reasons, by half-hours: ENE 1.55M, CNF 1.19M, REL 0.27M. Affects D-020 and D-022; analysed in `04_curtailment`.
+  - **Conjuntos are not stable nodes:** plants move between conjuntos, and a renamed conjunto looks like a long gap (`CJU_CESER`: 956 days). 23 of the 204 wind nodes since 2021-10 lack rows on their hourly grid (227,568 node-hours in total); value nulls are only 552. The membership registry can use different conjunto IDs from the generation tables (`CJU_CESERX` vs `CJU_CESER`). See D-007; analysed in `02_node_definition`.
+  - **Zeros:** 247,464 wind node-hours since 2021-10 have generation exactly 0 (3.6%): calm, curtailment, outage or missing data written as zero, to tell apart in `03_target_quality`.
+  - **Explaining long gaps:** the plant-detail table (`id_ons_conjuntousina` over time), the membership registry dates, `cadastro_capacidade_instalada` (`dat_entradateste`, `dat_entradaoperacao`, `dat_desativacao` per generating unit, by `ceg`), `disponibilidade_usina` (2023 →) and the other generation tables.
 - **Ideas to evaluate:**
   - **Wake-interference edges from SIGEL layer 1** (`Região de Interferência`). Each polygon is an area of about 5 × 6 km drawn around one farm from a wind rose (`NUM_PETALAS` sectors of 12 or 16), reaching furthest on the side the prevailing wind comes from (`DIRECAO_PREDO`). It marks where another farm could put this one in its wake. "Farm j has turbines inside farm i's region" defines a directed, sparse edge j → i that the wind's direction sets: a static, physically grounded edge source to compare with ERA5-driven edges (D-004), alongside a simpler variant using only each farm's `DIRECAO_PREDO`. To check: how many node pairs it connects once farms are mapped to nodes, and whether it is too sparse at the conjunto level. Data quirks: 188 regions have no direction, one has an invalid value (30545), one has no polygon.
 

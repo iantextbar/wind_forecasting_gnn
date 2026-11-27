@@ -55,6 +55,17 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **Float32 guard:** a text value cast to Float32 must have at most 6 significant digits, which Float32 holds exactly. INMET measurements are Float32: a year as Float64 peaked at 2.5 GB during the sort against 1.5 GB (2018, measured 2026-11-26), with ~2 GB free when VS Code is open. Silver casts to Float64 before arithmetic that accumulates error.
   - The INMET readers (in `readers.py`, format description in `raw_formats/inmet.py`) only take the format apart (archive layout, the three spellings of the station keys and of the column header, columns named by position, row shape, station code against the file name); values stay text for the cast. Station foundation dates stay text: the newer `dd/mm/yy` spelling has two-digit years, resolved in silver.
 
+### D-030 Time convention of ONS timestamps
+`Proposed` · 2026-11-27
+- **Decision:** ONS `din_instante` is Brasília legal time (`America/Sao_Paulo`), and each timestamp labels the **start** of the interval it averages. Silver localizes it to `America/Sao_Paulo` and converts it to UTC, the clock of ERA5 and INMET. The study period (2021-10 →) has no daylight saving, so there this is a fixed UTC−3.
+- **Availability:** a value labelled t covers [t, t + step), so it is fully observed only at t + step. At a forecast origin T, the latest usable value is labelled T − step. Treating the label as the observation time leaks one step.
+- **Evidence** (notebook `01_time_conventions`):
+  - **2023-08-15 blackout** (ONS report "RAP 2023.08.15 08h30min"): in all four generation tables (`fator_capacidade`, `geracao_usina_horaria`, both constrained-off tables), wind output first falls in the interval that starts at the event's Brasília time; under UTC the fall would come 3 h later. The size of the fall fits start labels: half-hourly first falls of 0.76–0.77 against a full fall of 0.83, hourly ones of 0.37–0.38 (the event is halfway through the hour). Measured wind speed did not drop.
+  - **Daylight saving:** `fator_capacidade` and `geracao_usina_horaria` skip 00:00 on every daylight-saving start date in their span (10 of 10 and 13 of 13), with no other irregular days. On the days the clocks went back, the repeated 23:00 has one row per node: one of the two hours was dropped or merged.
+  - **Intra-semihour curtailment:** 99.998% of curtailment start and end times fall within the 30 min after their label. 99 exceptions: 97 in 2023-09, filed under the previous half-hour; one with start and end swapped.
+- **Limits:** the event fixes 2023 and the daylight-saving check fixes 2006–2019 for two tables; other years assume the convention did not change. To check per year by lag correlation with INMET, after removing the daily cycle, once stations are matched to nodes (`05_inmet`). `disponibilidade_usina` and `previsao_vs_programado` are not checked yet. A written statement from ONS would make the convention citable.
+- **Before 2019:** the repeated hour at the end of daylight saving is unreliable. Outside the study period.
+
 ## Graph and model
 
 ### D-004 Weather-driven edges computed on the fly
@@ -84,6 +95,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Question:** how many nodes N (plants or conjuntos) the model will have.
 - **Memory:** attention scores grow with B·T·N²·heads per layer. At fp16 with batch 32, a 168 h window and 4 heads: ~1.7 GB per layer at N = 200, ~11 GB at N = 500.
 - **Mitigations:** top-k neighbours in fixed-shape tensors (memory grows with N·k), or compressing the time axis before spatial mixing (as Graph WaveNet does).
+- 2026-11-27: finding (bronze EDA): conjuntos are not stable over time; plants are. `CJU_CESER`'s 14 plants split on 2022-05-23 into `CJU_CESEM` and `CJU_CESERA` and merged on 2026-10-29 into `CJU_CEESER`, so `CJU_CESER` looks like a 956-day gap. The membership registry names the first conjunto `CJU_CESERX`. Nodes are therefore either plants (866 in the plant-detail table on 2023-08-15) or fixed groups of plants. To decide in `02_node_definition`.
 
 ### D-016 GNN layers on dense tensors
 `Proposed` · 2026-11-21
@@ -175,6 +187,15 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Colab:** set `$WIND_GNN_LOG_ROOT` to a Drive folder, since the runtime's disk is wiped when a session ends.
 - **Code:** `scripts.utils.log` (`setup_logging`, `new_log_file`) and `scripts.utils.paths.resolve_log_root`. `src/logs/` is gitignored.
 
+### D-031 How the EDA is organized
+`Decided` · 2026-11-27
+- **Decision:** one notebook per question, not per source, in `src/notebooks/` (`01_time_conventions`, `02_node_definition`, `03_target_quality`, `04_curtailment`, `05_inmet`, `06_era5`, `07_spatiotemporal_structure`). Each ends with the decision it supports, recorded here. Queries and checks live in `scripts.eda` (tested); notebooks only call them and plot. Per-source health profiling (nulls, missing rows, duplicates, ranges) is a script, not a notebook.
+- **Why:** most phase-2 decisions need several sources at once (curtailment: capacity factor + both constrained-off tables; node definition: capacity factor + registry + SIGEL). Code in the package can be tested and reused by silver's validation.
+- **Plots:** plotly. Notebooks are committed with their outputs, after a clean run, and show the git commit and the bronze fingerprints. The renderer also embeds a PNG, because GitHub does not show interactive plotly output. Exports go to `src/data/figures/<layer>/<notebook>/` (HTML and PNG; gitignored, rebuilt by rerunning).
+- **Memory:** every query selects its columns up front and streams (`collect(engine="streaming")`). A full read of the 83M-row plant-detail table crashed the 3 GB WSL machine.
+- **Data snooping:** quality checks may use every period. Anything that shapes the model (window length, features, correlation graphs) is analysed on train only (D-020).
+- **Dependencies:** `plotly`, `kaleido` (PNG export, uses the local Chrome), `ipykernel`, `nbconvert`, in the `eda` dependency group. Local `uv` installs it by default; `pip install` on Colab does not.
+
 ## Evaluation and baselines
 
 ### D-020 Study period and splits
@@ -185,6 +206,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - test: 2025-11 → 2026-10
 - **Why:** curtailment information (`flg_geracaorestrita`, curtailment reasons) exists only from 2021-10, and curtailment must be handled explicitly. Full years cover the whole seasonal cycle, including the northeast's strong wind season (roughly Jul–Nov).
 - **Requires:** everything fitted on data (scalers, correlation graphs) is fitted on train only.
+- 2026-11-27: finding (bronze EDA): curtailment grew from 1.0% of node half-hours in 2021 (Oct–Dec) to 1.5% (2022), 9.0% (2023), 24.1% (2024), 41.3% (2025) and 40.0% (2026 to date); estimated energy lost went from 0.15% to about 20%. Validation and test are far more curtailed than train. Status unchanged; revisit with `04_curtailment`.
 
 ### D-021 Folds and seeds
 `Proposed` · 2026-11-21
@@ -196,6 +218,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Horizon:** h = 1…6 h is the main result, reported per horizon; h stays configurable. Without observed weather after t as an input, skill over persistence shrinks after a few hours.
 - **Metrics:** MAE and RMSE on capacity factor, which is comparable across nodes, per horizon; plus a skill score against persistence.
 - **Masking:** curtailed and missing time steps are masked out of both the loss and the metrics.
+- 2026-11-27: finding (bronze EDA): masking curtailed steps would remove about 40% of validation and test targets. If curtailment happens mostly in windy hours (to check in `04_curtailment`), masking biases the evaluation toward calm conditions. Compare with predicting the unconstrained output (`val_geracaoreferencia`, an ONS estimate).
 
 ### D-023 ERA5 reanalysis leakage
 `Open` · 2026-11-21

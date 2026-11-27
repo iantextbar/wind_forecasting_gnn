@@ -17,6 +17,8 @@ src/data/raw/*/*
 src/data/bronze/
 src/data/silver/
 src/data/gold/
+# EDA figure exports; the notebooks keep their outputs (committed), these are rebuilt.
+src/data/figures/
 
 # Run logs (optional, see scripts.utils.log); often large, and machine-specific.
 src/logs/

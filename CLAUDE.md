@@ -36,7 +36,7 @@ All data lives under `src/data/` (gitignored; the root is configurable, see `scr
 - **ERA5:** hourly, 0.25°, includes 100 m u/v wind.
 - **INMET stations:** hourly, 10 m wind speed and direction. Missing values coded 9999/Null; timestamps in UTC. Interpolate **u/v components, never angles**.
 
-Check every source's timezone convention before joining. ONS `din_instante` is stored as a timezone-naive timestamp; its convention is not yet verified.
+Check every source's timezone convention before joining. ONS `din_instante` is timezone-naive: it is Brasília legal time (`America/Sao_Paulo`, daylight saving until 2019) and labels the **start** of its interval, so a value labelled t is only available at t + step (D-030, `src/notebooks/01_time_conventions.ipynb`).
 
 ## Code conventions
 - **Modularity:** pipeline stages are separate modules with clear inputs and outputs. Parts that vary across experiments sit behind small interfaces (e.g. edge builders); add a variant as a new implementation, not as `if` branches. One responsibility per class or function; inject dependencies instead of constructing them deep inside. Add an abstraction only when a second implementation exists or is planned.
@@ -50,6 +50,7 @@ Check every source's timezone convention before joining. ONS `din_instante` is s
 - Python 3.12, managed with `uv` (`uv add <pkg>`, `uv run <cmd>`); dependencies are in `pyproject.toml`.
 - Code lives in `src/scripts/` and installs as the package `scripts`: one folder per pipeline stage (e.g. `bronze/`), reusable modules in `utils/`. Tests are in `tests/` (`uv run pytest`).
 - Build bronze: `uv run python -m scripts.bronze [--source NAME] [--force] [--save-log]`.
+- EDA (D-031): one notebook per question in `src/notebooks/`, committed with outputs after a clean run; queries in `scripts.eda`; plotly figures exported to `src/data/figures/<layer>/<notebook>/`. Queries select columns and stream: the local machine has 3 GB of RAM. Execute with `uv run jupyter nbconvert --to notebook --execute --inplace <nb>`.
 - Style: PEP 8 via `ruff`, line length 88 (config in `pyproject.toml`). Run `uv run ruff format` and `uv run ruff check` before finishing a change. Inside functions, separate logical steps (read, check, transform, write) with a blank line.
 
 ## Training runs on Colab

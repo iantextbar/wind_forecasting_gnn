@@ -44,6 +44,11 @@ class DataPaths:
     def gold(self) -> Path:
         return self.root / "gold"
 
+    @property
+    def figures(self) -> Path:
+        """EDA figures, one subfolder per layer analysed (``figures/bronze/...``)."""
+        return self.root / "figures"
+
     @classmethod
     def resolve(cls, root: str | Path | None = None) -> DataPaths:
         """Root: the argument, else ``$WIND_GNN_DATA_ROOT``, else ``src/data``."""
