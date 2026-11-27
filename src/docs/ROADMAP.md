@@ -12,9 +12,11 @@ Phases from data to paper. Each phase has a target window, a status and exit cri
 
 Phase 1 is done except ERA5 (download expected to finish between 2026-11-27 and 2026-11-29) and the ONS download-date manifest. Bronze exists for 15 sources (D-028); the ONS, SIGEL and INMET code is merged into `main` (PRs #1 and #2).
 
-Phase 2 is in progress on branch `bronze_eda`. The EDA is organized by question (D-031): notebooks in `src/notebooks/`, code in `scripts.eda`, figures in `src/data/figures/`, per-source profiles from `python -m scripts.eda.profile`. Done: `01_time_conventions` (ONS timestamps are Brasília legal time and label the interval start, D-030 proposed) and `02_node_definition` (nodes are stable groups of ONS nodes, N = 156, D-007 proposed).
+Phase 2 is in progress on branch `bronze_eda`. The EDA is organized by question (D-031): notebooks in `src/notebooks/`, code in `scripts.eda`, figures in `src/data/figures/`, per-source profiles from `python -m scripts.eda.profile`. Done: `01_time_conventions` (ONS timestamps are Brasília legal time and label the interval start, D-030 proposed) `02_node_definition` (nodes are stable groups of ONS nodes, N = 156, D-007 proposed) and `04_curtailment` (a mask would remove 43% of test node-hours, mostly in daylight; options for D-022 recorded).
 
-**Next session:** `04_curtailment`, which may change D-020 and D-022, then `03_target_quality` (zeros, flat lines, capacity changes).
+**Open questions for the user:** D-007 (stable groups) and D-022 (option A, B or C for curtailed steps).
+
+**Next session:** `03_target_quality` (zeros, flat lines, capacity changes, value bounds), then `05_inmet`.
 
 **Plan change (2026-11-24):** the weather data arrives later than phase 1 planned. Instead of waiting, the ONS + SIGEL stream (capacity factor, curtailment, registries, turbines) goes ahead through phases 2 and 3: bronze EDA, data decisions, silver. ERA5 and INMET join each phase when they arrive, so their work is the remaining half rather than the whole.
 
@@ -69,7 +71,7 @@ Start drafting the related-work, data and method sections in December, alongside
   - Oddities: altitude `F`/`NULL` (read as null), `C891` in Antarctica, one file whose name's period disagrees with its rows (`B827`, 2025), an hourly mean wind speed of up to 43.4 m/s.
 - **Findings from the bronze EDA (2026-11-27):**
   - **Time convention:** ONS timestamps are Brasília legal time (daylight saving until 2019) and label the interval start. Evidence and limits: D-030, notebook `01_time_conventions`.
-  - **Curtailment grew enormously:** 1.0% of node half-hours in 2021 (Oct–Dec), 9.0% in 2023, 24.1% in 2024, about 40% in 2025–2026; estimated energy lost from 0.15% to about 20%. Reasons, by half-hours: ENE 1.55M, CNF 1.19M, REL 0.27M. Affects D-020 and D-022; analysed in `04_curtailment`.
+  - **Curtailment grew enormously:** 1.0% of node half-hours in 2021 (Oct–Dec), 9.0% in 2023, 24.1% in 2024, about 40% in 2025–2026; estimated energy lost from 0.15% to about 20%. By split: 10.1% (train), 38.8% (validation), 41.0% (test) of node half-hours. Energy limits (ENE) fall in daylight, reliability limits (CNF) at night, and curtailment rises with wind up to about 10 m/s. Options for D-022 in `04_curtailment`.
   - **Conjuntos are not stable nodes:** 240 of 1,082 plants were published under more than one ONS node since 2021-10; conjuntos split, merge and change id. The membership registry can use other ids than the generation tables (`CJU_CESERX` vs `CJU_CESER`). Proposal: stable groups of ONS nodes, N = 156 (D-007, `02_node_definition`).
   - **The target has almost no real gaps since 2021-10.** All 21 gaps longer than a week belong to retired nodes whose plants were producing under other nodes. These nodes then reappear on 2025-01-03 for 24 rows with null generation and capacity: those 552 rows are every null generation value of the study period. Over the whole period (2009 →), 98.6% of missing target hours are in gaps longer than a week; gaps of up to 3 h total 351 single hours, so filling short gaps would change almost nothing.
   - **Zeros:** 247,464 wind node-hours since 2021-10 have generation exactly 0 (3.6%): calm, curtailment, outage or missing data written as zero, to tell apart in `03_target_quality`.

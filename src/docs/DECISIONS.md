@@ -213,6 +213,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Why:** curtailment information (`flg_geracaorestrita`, curtailment reasons) exists only from 2021-10, and curtailment must be handled explicitly. Full years cover the whole seasonal cycle, including the northeast's strong wind season (roughly Jul–Nov).
 - **Requires:** everything fitted on data (scalers, correlation graphs) is fitted on train only.
 - 2026-11-27: finding (bronze EDA): curtailment grew from 1.0% of node half-hours in 2021 (Oct–Dec) to 1.5% (2022), 9.0% (2023), 24.1% (2024), 41.3% (2025) and 40.0% (2026 to date); estimated energy lost went from 0.15% to about 20%. Validation and test are far more curtailed than train. Status unchanged; revisit with `04_curtailment`.
+- 2026-11-27: `04_curtailment`: the splits also differ in *why* output is limited: reliability limits (CNF) dominate train (58% of limited half-hours), energy limits (ENE, in daylight) dominate test (65%). Status unchanged; whether this needs a different split depends on D-022.
 
 ### D-021 Folds and seeds
 `Proposed` · 2026-11-21
@@ -225,6 +226,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Metrics:** MAE and RMSE on capacity factor, which is comparable across nodes, per horizon; plus a skill score against persistence.
 - **Masking:** curtailed and missing time steps are masked out of both the loss and the metrics.
 - 2026-11-27: finding (bronze EDA): masking curtailed steps would remove about 40% of validation and test targets. If curtailment happens mostly in windy hours (to check in `04_curtailment`), masking biases the evaluation toward calm conditions. Compare with predicting the unconstrained output (`val_geracaoreferencia`, an ONS estimate).
+- 2026-11-27: `04_curtailment` results. A mask on the hourly target removes 10.7% of train, 40.6% of validation and 43.0% of test node-hours. Curtailment is concentrated in daylight (energy limits, ENE): about 85% of test node half-hours between 09 h and 13 h are limited, so a masked test is mostly night hours. It also rises with wind up to about 10 m/s (train: 2% at 1–2 m/s, 20% at 10–11 m/s). ONS's unconstrained estimate (`val_geracaoreferencia`) misses measured output by 13.5–20.6 MW on average where no limit applies (mean output 68–92 MW), so it is a poor stand-in target. Options: **A** mask curtailed steps and report metrics by hour of day and split with the share scored (recommended); **B** use the unconstrained estimate as target on curtailed steps; **C** forecast output including curtailment. Past curtailment enters as an input channel in every option (the limit is set in real time). Waiting for the user's decision.
 
 ### D-023 ERA5 reanalysis leakage
 `Open` · 2026-11-21
