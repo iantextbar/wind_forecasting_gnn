@@ -91,11 +91,16 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Constraint:** the format must also cover edges between two node types (D-019): one tensor per relation, of shape `[B, T, N_dst, N_src]` (or top-k per relation). A farms-only format would have to be redone.
 
 ### D-007 Number of nodes N, and dense vs. top-k attention
-`Open` · 2026-11-21
+`Proposed` · 2026-11-21
 - **Question:** how many nodes N (plants or conjuntos) the model will have.
 - **Memory:** attention scores grow with B·T·N²·heads per layer. At fp16 with batch 32, a 168 h window and 4 heads: ~1.7 GB per layer at N = 200, ~11 GB at N = 500.
 - **Mitigations:** top-k neighbours in fixed-shape tensors (memory grows with N·k), or compressing the time axis before spatial mixing (as Graph WaveNet does).
-- 2026-11-27: finding (bronze EDA): conjuntos are not stable over time; plants are. `CJU_CESER`'s 14 plants split on 2022-05-23 into `CJU_CESEM` and `CJU_CESERA` and merged on 2026-10-29 into `CJU_CEESER`, so `CJU_CESER` looks like a 956-day gap. The membership registry names the first conjunto `CJU_CESERX`. Nodes are therefore either plants (866 in the plant-detail table on 2023-08-15) or fixed groups of plants. To decide in `02_node_definition`.
+- **Proposal (2026-11-27): nodes are stable groups of ONS nodes, N = 156** (at most 152 active in a month). Two ONS nodes are in one group when some plant was published under both, directly or through a chain of plants (`scripts.eda.nodes.stable_groups`, from the plant-detail table's plant → conjunto history). A group holds the same plants for the whole study period.
+  - **Target:** hourly generation and installed capacity summed over the group's member nodes in `fator_capacidade`, so the target stays the published one. Position: capacity-weighted collector coordinates of the members, optionally refined with SIGEL turbines (every group with plant detail has turbines).
+  - **Why:** ONS conjuntos are reorganized (240 of 1,082 plants were published under more than one node since 2021-10), so an ONS node's capacity factor is not comparable across a reorganization. Plants would be stable but give N = 1,082, about 50 GB per dense attention layer at the sizes above; stable groups need about 1 GB, so dense attention stays possible. Plant-level output also reproduces the target only approximately (95.2% of node-hours within 1% of capacity; cause open).
+  - **Price:** 17 groups merge 2–7 ONS nodes, some of which ONS operates separately today, so the graph is coarser there than the grid.
+  - **Evidence:** notebook `02_node_definition`.
+- 2026-11-27: Open → Proposed (stable groups), waiting for the user's confirmation.
 
 ### D-016 GNN layers on dense tensors
 `Proposed` · 2026-11-21
@@ -192,7 +197,8 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Decision:** one notebook per question, not per source, in `src/notebooks/` (`01_time_conventions`, `02_node_definition`, `03_target_quality`, `04_curtailment`, `05_inmet`, `06_era5`, `07_spatiotemporal_structure`). Each ends with the decision it supports, recorded here. Queries and checks live in `scripts.eda` (tested); notebooks only call them and plot. Per-source health profiling (nulls, missing rows, duplicates, ranges) is a script, not a notebook.
 - **Why:** most phase-2 decisions need several sources at once (curtailment: capacity factor + both constrained-off tables; node definition: capacity factor + registry + SIGEL). Code in the package can be tested and reused by silver's validation.
 - **Plots:** plotly. Notebooks are committed with their outputs, after a clean run, and show the git commit and the bronze fingerprints. The renderer also embeds a PNG, because GitHub does not show interactive plotly output. Exports go to `src/data/figures/<layer>/<notebook>/` (HTML and PNG; gitignored, rebuilt by rerunning).
-- **Memory:** every query selects its columns up front and streams (`collect(engine="streaming")`). A full read of the 83M-row plant-detail table crashed the 3 GB WSL machine.
+- **Memory:** every query selects its columns up front and streams (`collect(engine="streaming")`). Two queries crashed the 3 GB WSL machine: a full read of the 83M-row plant-detail table, and a `group_by` over (plant, half-hour) on it (tens of millions of groups; streaming does not help when the result itself is that large). Such counts come from part-by-part processing or from what bronze already recorded (`scripts.eda.bronze.part_metadata`). Notebooks run under a memory cap, so a runaway query kills the kernel and not WSL: `systemd-run --user --scope -p MemoryMax=2200M -p MemorySwapMax=0 uv run jupyter nbconvert ...`.
+- **Profiles:** `uv run python -m scripts.eda.profile [--source NAME]` writes `src/data/profiles/bronze/<source>.{md,json}` and `index.md` (gitignored): column statistics, monthly coverage, gaps on each entity's grid by length, and duplicate keys split into exact copies and conflicting rows, with the columns in which they differ. Mixed-type tables are profiled on their wind rows only.
 - **Data snooping:** quality checks may use every period. Anything that shapes the model (window length, features, correlation graphs) is analysed on train only (D-020).
 - **Dependencies:** `plotly`, `kaleido` (PNG export, uses the local Chrome), `ipykernel`, `nbconvert`, in the `eda` dependency group. Local `uv` installs it by default; `pip install` on Colab does not.
 

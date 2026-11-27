@@ -27,7 +27,7 @@ All data lives under `src/data/` (gitignored; the root is configurable, see `scr
 ### Other downloaded datasets (role not yet decided)
 - `constrained_off_eolica_intra_semihora`: sub-semi-hourly curtailment events (`hor_inicial`, `hor_final`, `num_minutosrestricao`), Oct 2021→.
 - `geracao_usina_horaria`: hourly generation for all plant types, 2000→. `val_geracao` is a string in old files and a double in new ones (schema drift).
-- `disponibilidade_usina`: plant availability (`val_potenciainstalada`, `val_dispoperacional`). Has a gap: 2015_01–02, then 2023→.
+- `disponibilidade_usina`: plant availability (`val_potenciainstalada`, `val_dispoperacional`). Has a gap: 2015_01–02, then 2023→. **No wind plants** (thermal, hydro, nuclear only), so not used.
 - `previsao_vs_programado_eolica_solar`: ONS's own forecast vs. scheduled values, daily files from Oct 2024; a possible baseline. Keyed by `cod_usinapdp`, not `id_ons`.
 - `cadastro_*`: static registries (installed capacity per generating unit, operating mode, plant ↔ conjunto membership with validity dates). Membership changes over time, so join on the validity interval.
 - `aneel_sigel_eolicas/<UTC stamp>/` (not ONS): ANEEL SIGEL snapshot of turbines (rated power, hub height, rotor diameter, location), farms by licensing phase (incl. start of operation), and per-farm wake-interference regions with prevailing wind direction. Current state only, so time-varying use must respect commissioning dates. Links to ONS nodes via `CEG` → `cadastro_relacionamento_usina_conjunto`. Bronze: `sigel_aerogeradores`, `sigel_parques`, `sigel_regiao_interferencia`.
@@ -50,7 +50,7 @@ Check every source's timezone convention before joining. ONS `din_instante` is t
 - Python 3.12, managed with `uv` (`uv add <pkg>`, `uv run <cmd>`); dependencies are in `pyproject.toml`.
 - Code lives in `src/scripts/` and installs as the package `scripts`: one folder per pipeline stage (e.g. `bronze/`), reusable modules in `utils/`. Tests are in `tests/` (`uv run pytest`).
 - Build bronze: `uv run python -m scripts.bronze [--source NAME] [--force] [--save-log]`.
-- EDA (D-031): one notebook per question in `src/notebooks/`, committed with outputs after a clean run; queries in `scripts.eda`; plotly figures exported to `src/data/figures/<layer>/<notebook>/`. Queries select columns and stream: the local machine has 3 GB of RAM. Execute with `uv run jupyter nbconvert --to notebook --execute --inplace <nb>`.
+- EDA (D-031): one notebook per question in `src/notebooks/`, committed with outputs after a clean run; queries in `scripts.eda`; plotly figures exported to `src/data/figures/<layer>/<notebook>/`. Queries select columns and stream, and never group a large table by (entity, time): the local machine has 3 GB of RAM. Execute under a memory cap so a runaway query kills the kernel, not WSL: `systemd-run --user --scope -p MemoryMax=2200M -p MemorySwapMax=0 uv run jupyter nbconvert --to notebook --execute --inplace <nb>`. Per-source profiles: `uv run python -m scripts.eda.profile`.
 - Style: PEP 8 via `ruff`, line length 88 (config in `pyproject.toml`). Run `uv run ruff format` and `uv run ruff check` before finishing a change. Inside functions, separate logical steps (read, check, transform, write) with a blank line.
 
 ## Training runs on Colab

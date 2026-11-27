@@ -1,9 +1,10 @@
 import json
+from datetime import datetime
 
 import plotly.graph_objects as go
 import polars as pl
 
-from scripts.eda.bronze import BRONZE_META_FILE, provenance, scan
+from scripts.eda.bronze import BRONZE_META_FILE, part_metadata, provenance, scan
 from scripts.eda.figures import figure_dir, save_figure
 from scripts.utils.paths import DataPaths
 
@@ -32,6 +33,15 @@ def _write_source(paths: DataPaths, source: str) -> None:
         "built_at_utc": "2026-11-26T00:00:00+00:00",
         "git_commit": "deadbeef",
         "spec": {"ignored": True},
+        "parts": [
+            {
+                "part": "part-00000.parquet",
+                "rows": 2,
+                "duplicate_key_rows": 1,
+                "time_start": "2021-10-01T00:00:00",
+                "time_end": "2021-10-31T23:30:00",
+            }
+        ],
     }
     (folder / BRONZE_META_FILE).write_text(json.dumps(meta))
 
@@ -57,3 +67,13 @@ def test_provenance_reports_the_build_of_each_source(tmp_path):
         "git_commit",
     ]
     assert table.row(0) == ("src", 2, "abc", "2026-11-26T00:00:00+00:00", "deadbeef")
+
+
+def test_part_metadata_reads_per_part_counts_and_times(tmp_path):
+    paths = DataPaths(tmp_path)
+    _write_source(paths, "src")
+
+    parts = part_metadata(paths, "src")
+
+    assert parts["duplicate_key_rows"].to_list() == [1]
+    assert parts["time_start"][0] == datetime(2021, 10, 1)

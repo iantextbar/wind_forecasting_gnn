@@ -34,3 +34,26 @@ def provenance(paths: DataPaths, sources: Sequence[str]) -> pl.DataFrame:
         rows.append({"source": source} | {k: meta[k] for k in _PROVENANCE_FIELDS})
 
     return pl.DataFrame(rows)
+
+
+def part_metadata(paths: DataPaths, source: str) -> pl.DataFrame:
+    """One row per bronze part: rows, duplicate-key rows and time range.
+
+    Bronze already counted these while building (D-028), so reading them here
+    avoids grouping a whole large source by key, which does not fit in memory.
+    """
+    meta = json.loads((paths.bronze / source / BRONZE_META_FILE).read_text())
+    rows = [
+        {
+            "part": p["part"],
+            "rows": p["rows"],
+            "duplicate_key_rows": p.get("duplicate_key_rows", 0),
+            "time_start": p.get("time_start"),
+            "time_end": p.get("time_end"),
+        }
+        for p in meta["parts"]
+    ]
+
+    return pl.DataFrame(rows).with_columns(
+        pl.col("time_start", "time_end").str.to_datetime(strict=False)
+    )
