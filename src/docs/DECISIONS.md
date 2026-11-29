@@ -65,6 +65,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **Intra-semihour curtailment:** 99.998% of curtailment start and end times fall within the 30 min after their label. 99 exceptions: 97 in 2023-09, filed under the previous half-hour; one with start and end swapped.
 - **Limits:** the event fixes 2023 and the daylight-saving check fixes 2006–2019 for two tables; other years assume the convention did not change. To check per year by lag correlation with INMET, after removing the daily cycle, once stations are matched to nodes (`05_inmet`). `disponibilidade_usina` and `previsao_vs_programado` are not checked yet. A written statement from ONS would make the convention citable.
 - **Before 2019:** the repeated hour at the end of daylight saving is unreliable. Outside the study period.
+- 2026-11-29: `05_inmet` checked the clock in every year from 2021 to 2026: the plants' measured wind best matches INMET (UTC) at an offset of −30 or 0 min each year; a wrong clock would move it by 180 min. The "other years" limit above is resolved for the study period.
 
 ### D-032 Target cleaning rules
 `Proposed` · 2026-11-29
@@ -78,6 +79,15 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Why:** each rule targets a value that the evidence (curtailment limits, measured wind, later capacity) cannot explain as weather-driven output. The longest stuck run lasts 75 days; capacity factors reach 12.2.
 - **Thresholds:** 3 h, 95% and 2% are judgement calls; the notebook shows the counts by run length. Two-hour ties stay unmasked (74% unexplained, but some natural).
 - **Evidence:** notebook `03_target_quality`; code `scripts.eda.target`.
+
+### D-033 INMET time convention and invalid data
+`Proposed` · 2026-11-29
+- **Time:** an INMET observation labelled `L` (UTC, `data` + `hora_utc`) describes the period just before `L` and is available at `L`. Evidence: INMET wind at `L` best matches the plants' measured wind in `[L − 30 min, L)`, then `[L, L + 30 min)`, then `[L − 60, L − 30)`; the extreme columns are named "in the previous hour" (`NA HORA ANT.`).
+- **Mask:** missing speed or direction (including direction without speed); speed above 40 m/s or negative; direction outside 0–360°; a non-calm (speed, direction) pair repeated for 3 h or more.
+- **Convert:** speed and direction to `u`/`v` (meteorological convention); calm gives `u = v = 0`; 0° and 360° both mean north.
+- **Usable station:** at least 80% of the study period's hours with speed and direction (229 of 705 stations).
+- **Effect:** near the farms (stations within 100 km), 37.35% of station-hours masked, almost all missing data; stuck readings are 0.06%.
+- **Evidence:** notebook `05_inmet`; code `scripts.eda.stations`.
 
 ## Graph and model
 
@@ -136,6 +146,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Trade-off:** message passing between two node types is written by hand (D-016). INMET has gaps, 9999 codes and station outages, so station features need a mask. Gold gains station features `[T, S, F_s]` with a mask, and farm–station geometry `[N, S]`.
 - **Requires:** its own control: a farms-only graph whose nodes get the same station data as inputs.
 - **Go/no-go:** build the farms-only model first; add this variant only if that model works by the date in ROADMAP.md. The number of INMET stations near the farms (bronze EDA) decides whether it's worth it.
+- 2026-11-29: `05_inmet`: of 202 nodes, 16 (8%) have a usable INMET station (wind present in at least 80% of the study period's hours) within 25 km, 35 (17%) within 50 km and 74 (37%) within 100 km, through 4, 10 and 22 distinct stations; the stations near the farms miss 37% of their hours. A station-to-farm graph would reach a minority of nodes through few stations. Leaning no-go; the decision stays with the user.
 
 ## Training and efficiency
 
@@ -246,6 +257,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Problem:** ERA5 is a reanalysis. Its value at time t comes from data assimilation over a window that can include observations made after t, and its public release lags by days. Using ERA5 at t as "available at t" can leak a little future information, through the edges (D-018) as much as through inputs.
 - **Options:** state it as an assumption in the paper; lag the ERA5 inputs; use INMET observations as the live weather source (see D-019).
 - **Decide before:** the silver layer.
+- 2026-11-29: `05_inmet`: INMET is too sparse near the farms to be the live weather source (see D-019's note), so ERA5 stays the weather source; the choice is between stating the assumption and lagging ERA5.
 
 ### D-024 Simple baselines
 `Decided` · 2026-11-21
