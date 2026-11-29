@@ -119,3 +119,19 @@ def test_wind_components_follow_the_meteorological_convention():
     assert uv["v"][0] == pytest.approx(-10.0)
     assert uv["u"][1] == pytest.approx(-10.0)
     assert uv["v"][1] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_lag_correlation_keeps_nanosecond_timestamps_joinable():
+    t0 = datetime(2023, 1, 1)
+    frame = pl.DataFrame(
+        {
+            "g": ["a"] * 4,
+            "t": [t0 + i * HOUR for i in range(4)],
+            "x": [1.0, 2.0, 3.0, 5.0],
+            "y": [1.0, 2.0, 3.0, 5.0],
+        }
+    ).with_columns(pl.col("t").cast(pl.Datetime("ns")))
+
+    result = lag_correlation(frame, "g", "t", "x", "y", [0, 1], HOUR)
+
+    assert result["pairs"].to_list() == [4, 3]

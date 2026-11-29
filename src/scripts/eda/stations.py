@@ -116,7 +116,10 @@ def lag_correlation(
     xs = frame.select(group, time, x)
     rows = []
     for lag in lags:
-        shifted = frame.select(group, (pl.col(time) - lag * step).alias(time), y)
+        # Subtracting a Python timedelta changes the time unit to µs; cast back so
+        # the join keys match frames stored in ns (as ONS timestamps are).
+        shifted_time = (pl.col(time) - lag * step).cast(frame.schema[time])
+        shifted = frame.select(group, shifted_time.alias(time), y)
         joined = xs.join(shifted, on=[group, time]).drop_nulls([x, y])
         rows.append(
             {
