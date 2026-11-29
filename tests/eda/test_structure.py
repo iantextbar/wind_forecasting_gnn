@@ -8,6 +8,7 @@ from scripts.eda.structure import (
     bearing_deg,
     circular_mean_deg,
     lagged_correlations,
+    moving_average,
 )
 
 
@@ -72,3 +73,14 @@ def test_autocorrelation_of_a_slow_series_decays_with_lag():
     assert acf[0] == pytest.approx(1.0)
     assert acf[0] > acf[1] > acf[2] > acf[3]
     assert acf[3] == pytest.approx(-1.0, abs=0.05)
+
+
+def test_moving_average_ignores_missing_values_and_needs_enough_of_them():
+    x = np.array([[1.0], [np.nan], [3.0], [5.0], [np.nan]])
+
+    avg = moving_average(x, window=3, min_count=2)[:, 0]
+
+    # Windows: [1], [1, nan, 3], [nan, 3, 5], [3, 5, nan], [5, nan].
+    assert np.isnan(avg[0])
+    assert avg[1:4].tolist() == [2.0, 4.0, 4.0]
+    assert np.isnan(avg[4])

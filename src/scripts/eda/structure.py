@@ -111,3 +111,24 @@ def autocorrelation(x: np.ndarray, lags: Sequence[int]) -> np.ndarray:
         out[row] = _pearson(c[a], m[a], c[b], m[b], outer=False)
 
     return out
+
+
+def moving_average(x: np.ndarray, window: int, min_count: int) -> np.ndarray:
+    """Centred moving average of each column over ``window`` steps, ignoring NaN.
+
+    A step gets NaN when fewer than ``min_count`` values exist in its window.
+    Returns an array shaped like ``x`` (``[T, N]``).
+    """
+    valid = ~np.isnan(x)
+    values = np.vstack([np.zeros((1, x.shape[1])), np.where(valid, x, 0.0)]).cumsum(
+        axis=0
+    )
+    counts = np.vstack([np.zeros((1, x.shape[1])), valid]).cumsum(axis=0)
+    t = x.shape[0]
+    lo = np.clip(np.arange(t) - window // 2, 0, t)
+    hi = np.clip(np.arange(t) - window // 2 + window, 0, t)
+    total = values[hi] - values[lo]
+    n = counts[hi] - counts[lo]
+
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(n >= min_count, total / n, np.nan)
