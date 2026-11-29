@@ -77,11 +77,13 @@ def hourly_limits(nodes: pl.LazyFrame) -> pl.LazyFrame:
     )
 
 
-def hourly_wind(detail: pl.LazyFrame) -> pl.LazyFrame:
-    """Mean measured wind of each ONS node's plants per hour (m/s).
+def hourly_wind(detail: pl.LazyFrame, every: str = "1h") -> pl.LazyFrame:
+    """Mean measured wind of each ONS node's plants per period (m/s).
 
-    Only readings marked valid and below :data:`MAX_PLAUSIBLE_WIND_MS` count.
-    Columns: ``node``, ``din_instante`` (hour), ``wind_ms``, ``readings``.
+    ``every`` is the averaging period (a Polars duration, ``"1h"`` or ``"30m"``);
+    labels are the period's start, like ONS's own (D-030). Only readings marked
+    valid and below :data:`MAX_PLAUSIBLE_WIND_MS` count.
+    Columns: ``node``, ``din_instante`` (period start), ``wind_ms``, ``readings``.
     """
     valid = (pl.col("flg_dadoventoinvalido") == 0) & (
         pl.col("val_ventoverificado") <= MAX_PLAUSIBLE_WIND_MS
@@ -90,7 +92,7 @@ def hourly_wind(detail: pl.LazyFrame) -> pl.LazyFrame:
     return (
         detail.filter(valid)
         .with_columns(node_of(pl.col(PLANT), pl.col(CONJUNTO)).alias(NODE))
-        .group_by(NODE, pl.col(TIME).dt.truncate("1h"))
+        .group_by(NODE, pl.col(TIME).dt.truncate(every))
         .agg(
             pl.col("val_ventoverificado").mean().alias("wind_ms"),
             pl.len().alias("readings"),
