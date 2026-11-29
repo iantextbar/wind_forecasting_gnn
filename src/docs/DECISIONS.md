@@ -66,6 +66,19 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Limits:** the event fixes 2023 and the daylight-saving check fixes 2006–2019 for two tables; other years assume the convention did not change. To check per year by lag correlation with INMET, after removing the daily cycle, once stations are matched to nodes (`05_inmet`). `disponibilidade_usina` and `previsao_vs_programado` are not checked yet. A written statement from ONS would make the convention citable.
 - **Before 2019:** the repeated hour at the end of daylight saving is unreliable. Outside the study period.
 
+### D-032 Target cleaning rules
+`Proposed` · 2026-11-29
+- **Decision:** silver masks a node-hour of the target (`fator_capacidade`, per ONS node, before grouping into stable groups, D-007) when any of these holds:
+  - **stuck value:** it is in a run of 3 h or more of one exact non-zero value that is neither held at an output limit (both half-hours limited, output within 0.5 MW of the limit) nor at 95% or more of capacity;
+  - **zero without cause:** output is 0 with no order to stop (limit 0 MW) and no calm (mean valid measured wind below the 3 m/s cut-in), i.e. wind with no limit, or no valid wind reading;
+  - **above capacity:** output exceeds the node's capacity at every later hour by more than 2%;
+  - **capacity missing:** no capacity, and none earlier in the study period to carry forward.
+- **Kept:** calm zeros (real output); curtailment, including orders to stop (D-022); capacity carried forward from the last known value (past only); negative output (6 hours, at least −1.17 MW) set to 0. The 2025-01-03 phantom rows are dropped (D-007).
+- **Effect:** masks 4.46% of train node-hours, 1.66% of validation and 1.95% of test.
+- **Why:** each rule targets a value that the evidence (curtailment limits, measured wind, later capacity) cannot explain as weather-driven output. The longest stuck run lasts 75 days; capacity factors reach 12.2.
+- **Thresholds:** 3 h, 95% and 2% are judgement calls; the notebook shows the counts by run length. Two-hour ties stay unmasked (74% unexplained, but some natural).
+- **Evidence:** notebook `03_target_quality`; code `scripts.eda.target`.
+
 ## Graph and model
 
 ### D-004 Weather-driven edges computed on the fly
