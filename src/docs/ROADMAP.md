@@ -14,7 +14,7 @@ Phase 1 is done except ERA5 (download expected to finish between 2026-11-27 and 
 
 Phase 2 is in progress on branch `bronze_eda`. The EDA is organized by question (D-031): notebooks in `src/notebooks/`, code in `scripts.eda`, figures in `src/data/figures/`, per-source profiles from `python -m scripts.eda.profile`. Done: `01_time_conventions` (ONS timestamps are Brasília legal time and label the interval start, D-030 proposed) `02_node_definition` (nodes are stable groups of ONS nodes, N = 156, D-007 proposed) `04_curtailment` (a mask would remove 43% of test node-hours, mostly in daylight; options for D-022 recorded) `03_target_quality` (cleaning rules masking 1.7–4.5% of node-hours, D-032 proposed) and `05_inmet` (few usable stations near the farms, leaning no-go for D-019; INMET time convention and rules, D-033 proposed; ONS clock confirmed for 2021–2026) and `07_spatiotemporal_structure` (train only: leaders sit upwind of followers in 74–92% of node pairs, supporting directed weather edges).
 
-**Open questions for the user** (to review together): D-007, D-019, D-022, D-030, D-032, D-033.
+**Open questions for the user** (to review together): D-007, D-019, D-022, D-030, D-032, D-033, grouped with their evidence and options in [EDA_DECISION_REVIEW.md](EDA_DECISION_REVIEW.md).
 
 **Next session:** review the open decisions with the user; `06_era5` once the download lands in `raw/` (not there on 2026-11-29). With ERA5, repeat the upwind test with hourly wind directions instead of fixed prevailing ones.
 
