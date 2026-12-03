@@ -11,17 +11,21 @@ in ``scripts.bronze.raw_formats``; this module holds the code that reads it.
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import zipfile
+from calendar import monthrange
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, BinaryIO, Protocol
 
+import h5netcdf
+import numpy as np
 import polars as pl
 
-from scripts.bronze.raw_formats import arcgis, inmet
+from scripts.bronze.raw_formats import arcgis, era5, inmet
 
 
 class RawReader(Protocol):
@@ -30,12 +34,23 @@ class RawReader(Protocol):
         stored. Chunks are produced lazily, one at a time."""
         ...
 
+    def side_files(self, path: Path) -> tuple[Path, ...]:
+        """Other existing files ``scan(path)`` reads, so the build can hash them."""
+        ...
+
+
+class SingleFileReader:
+    """A reader whose raw file is self-contained."""
+
+    def side_files(self, path: Path) -> tuple[Path, ...]:
+        return ()
+
 
 # --- Parquet (ONS) ---
 
 
 @dataclass(frozen=True)
-class ParquetReader:
+class ParquetReader(SingleFileReader):
     """All ONS datasets are downloaded as Parquet (see raw/SOURCES.md)."""
 
     def scan(self, path: Path) -> Iterator[pl.LazyFrame]:
@@ -50,7 +65,7 @@ class ArcGisResponseError(ValueError):
 
 
 @dataclass(frozen=True)
-class ArcGisQueryReader:
+class ArcGisQueryReader(SingleFileReader):
     """One page of an ArcGIS REST ``query`` response (``f=json``), one row per feature.
 
     Column dtypes come from the response's own ``fields`` list, the way a Parquet
@@ -138,7 +153,7 @@ class InmetFormatError(ValueError):
 
 
 @dataclass(frozen=True)
-class InmetObservationReader:
+class InmetObservationReader(SingleFileReader):
     """Hourly observations: one chunk per station CSV, all columns as text.
 
     The readers only take the format apart: archive layout, station lines, column
@@ -156,7 +171,7 @@ class InmetObservationReader:
 
 
 @dataclass(frozen=True)
-class InmetStationReader:
+class InmetStationReader(SingleFileReader):
     """Station lines: one row per station CSV, one chunk per archive, all as text.
 
     Columns: ``raw_formats.inmet.STATION_COLUMNS``. Only each CSV's header is
@@ -280,3 +295,234 @@ def _inmet_station_row(member: _InmetMember) -> tuple[str, ...]:
     station = (member.station[field] for field in inmet.STATION_FIELDS)
     period = (member.name_fields["inicio"], member.name_fields["fim"])
     return (member.file_name, *station, *period)
+
+
+# --- ERA5 NetCDF (Copernicus Climate Data Store) ---
+
+
+class Era5FormatError(ValueError):
+    """An ERA5 file doesn't follow the surveyed format or the declared grid."""
+
+
+@dataclass(frozen=True)
+class Era5Grid:
+    """The regular grid a product was requested on, in degrees."""
+
+    north: float
+    west: float
+    south: float
+    east: float
+    step: float
+
+    @property
+    def latitudes(self) -> np.ndarray:
+        """North to south, as the files store them."""
+        count = round((self.north - self.south) / self.step) + 1
+        return self.north - self.step * np.arange(count)
+
+    @property
+    def longitudes(self) -> np.ndarray:
+        count = round((self.east - self.west) / self.step) + 1
+        return self.west + self.step * np.arange(count)
+
+
+@dataclass(frozen=True)
+class _Era5Part:
+    """One NetCDF of a month, checked against the grid and the month's hours."""
+
+    role: str  # a step type, or raw_formats.era5.SUPPLEMENT
+    expver: np.ndarray  # [T] strings
+    pressure_level: float | None  # hPa
+    variables: dict[str, np.ndarray]  # each [T, lat, lon], float32
+
+
+@dataclass(frozen=True)
+class Era5Reader:
+    """One month of one product as one chunk, one row per (time, grid point).
+
+    Columns: ``valid_time`` (UTC), ``latitude`` and ``longitude`` (degrees),
+    ``pressure_level`` (hPa, pressure-level files only), the variables under their
+    ERA5 names and units, and ``expver_<role>`` per file they came from. Values,
+    NaN included, are the file's.
+
+    Attributes:
+        grid: every file must be exactly on it.
+        members: step types inside a monthly zip; empty when the month is a NetCDF.
+        supplement_suffix: replaces the month file's extension to name a NetCDF with
+            variables the month file lacks. Optional per month, but its
+            ``expver_supplement`` column always exists (null without the file).
+    """
+
+    grid: Era5Grid
+    members: tuple[str, ...] = ()
+    supplement_suffix: str | None = None
+
+    def side_files(self, path: Path) -> tuple[Path, ...]:
+        if self.supplement_suffix is None:
+            return ()
+        supplement = path.with_name(path.stem + self.supplement_suffix)
+        return (supplement,) if supplement.is_file() else ()
+
+    def scan(self, path: Path) -> Iterator[pl.LazyFrame]:
+        times = _era5_month_hours(path)
+        parts = [
+            _era5_part(source, role, context, self.grid, times)
+            for role, source, context in self._sources(path)
+        ]
+        roles = list(self.members or (era5.INSTANT,))
+        if self.supplement_suffix is not None:
+            roles.append(era5.SUPPLEMENT)
+
+        yield _era5_table(path.name, parts, roles, self.grid, times).lazy()
+
+    def _sources(self, path: Path) -> Iterator[tuple[str, Path | BinaryIO, str]]:
+        """``(role, NetCDF, context)`` per NetCDF of the month, one at a time."""
+        if self.members:
+            with zipfile.ZipFile(path) as archive:
+                expected = sorted(era5.MEMBERS[role] for role in self.members)
+                if sorted(archive.namelist()) != expected:
+                    raise Era5FormatError(
+                        f"{path.name}: members {archive.namelist()}, not {expected}"
+                    )
+                for role in self.members:
+                    name = era5.MEMBERS[role]
+                    yield role, io.BytesIO(archive.read(name)), f"{path.name}/{name}"
+        else:
+            yield era5.INSTANT, path, path.name
+
+        for supplement in self.side_files(path):
+            yield era5.SUPPLEMENT, supplement, supplement.name
+
+
+def _era5_month_hours(path: Path) -> np.ndarray:
+    """Every hour of the month in the file name, in seconds since 1970 (UTC)."""
+    match = era5.MONTH_NAME.search(path.name)
+    if match is None:
+        raise Era5FormatError(f"{path.name}: no _YYYY_MM month in the file name")
+
+    year, month = int(match["year"]), int(match["month"])
+    start = np.datetime64(f"{year:04d}-{month:02d}-01T00", "s").astype(np.int64)
+    return start + 3600 * np.arange(24 * monthrange(year, month)[1])
+
+
+def _era5_part(
+    source: Path | BinaryIO,
+    role: str,
+    context: str,
+    grid: Era5Grid,
+    times: np.ndarray,
+) -> _Era5Part:
+    with h5netcdf.File(source, "r") as file:
+        stored = file.variables
+        _era5_check_units(context, era5.TIME, stored[era5.TIME], era5.TIME_UNITS)
+        if not np.array_equal(stored[era5.TIME][...], times):
+            raise Era5FormatError(f"{context}: times aren't every hour of the month")
+        for name, expected in (
+            (era5.LATITUDE, grid.latitudes),
+            (era5.LONGITUDE, grid.longitudes),
+        ):
+            if not np.array_equal(stored[name][...], expected):
+                raise Era5FormatError(f"{context}: {name} differs from the grid")
+        if np.any(stored[era5.ENSEMBLE_MEMBER][...] != 0):
+            raise Era5FormatError(f"{context}: ensemble member isn't 0")
+
+        level = None
+        dimensions = (era5.TIME, era5.LATITUDE, era5.LONGITUDE)
+        if era5.PRESSURE_LEVEL in stored:
+            coordinate = stored[era5.PRESSURE_LEVEL]
+            _era5_check_units(
+                context,
+                era5.PRESSURE_LEVEL,
+                coordinate,
+                era5.UNITS[era5.PRESSURE_LEVEL],
+            )
+            if coordinate.shape != (1,):
+                raise Era5FormatError(f"{context}: more than one pressure level")
+            level = float(coordinate[0])
+            dimensions = (era5.TIME, era5.PRESSURE_LEVEL, *dimensions[1:])
+
+        shape = (len(times), len(grid.latitudes), len(grid.longitudes))
+        variables = {}
+        for name, variable in stored.items():
+            if name in era5.COORDINATES:
+                continue
+            if name not in era5.UNITS:
+                raise Era5FormatError(f"{context}: unknown variable {name!r}")
+            _era5_check_units(context, name, variable, era5.UNITS[name])
+            if variable.dimensions != dimensions:
+                raise Era5FormatError(
+                    f"{context}: {name!r} has dimensions {variable.dimensions}"
+                )
+            variables[name] = variable[...].reshape(shape)
+
+        expver = np.array([_text(value) for value in stored[era5.EXPVER][...]])
+
+    return _Era5Part(role, expver, level, variables)
+
+
+def _era5_check_units(context: str, name: str, variable: Any, expected: str) -> None:
+    units = _text(variable.attrs.get("units", ""))
+    if units != expected:
+        raise Era5FormatError(
+            f"{context}: {name!r} has units {units!r}, not {expected!r}"
+        )
+
+
+def _text(value: str | bytes) -> str:
+    # CDS files store some strings as str and others as bytes.
+    return value.decode() if isinstance(value, bytes) else value
+
+
+def _era5_table(
+    context: str,
+    parts: list[_Era5Part],
+    roles: list[str],
+    grid: Era5Grid,
+    times: np.ndarray,
+) -> pl.DataFrame:
+    hours, rows_per_hour = len(times), len(grid.latitudes) * len(grid.longitudes)
+    hour_of_row = np.repeat(np.arange(hours, dtype=np.uint32), rows_per_hour)
+
+    seconds = pl.Series(era5.TIME, times * 1000).cast(pl.Datetime("ms"))
+    columns = [
+        seconds.dt.replace_time_zone("UTC").gather(hour_of_row),
+        pl.Series(
+            era5.LATITUDE,
+            np.tile(np.repeat(grid.latitudes, len(grid.longitudes)), hours),
+        ),
+        pl.Series(
+            era5.LONGITUDE, np.tile(grid.longitudes, hours * len(grid.latitudes))
+        ),
+    ]
+
+    levels = {part.pressure_level for part in parts}
+    if len(levels) != 1:
+        raise Era5FormatError(f"{context}: files differ in pressure level {levels}")
+    if (level := levels.pop()) is not None:
+        columns.append(
+            pl.repeat(level, len(hour_of_row), eager=True).alias(era5.PRESSURE_LEVEL)
+        )
+
+    seen: set[str] = set()
+    for part in parts:
+        if repeated := seen & set(part.variables):
+            raise Era5FormatError(f"{context}: two files supply {sorted(repeated)}")
+        seen.update(part.variables)
+        columns.extend(
+            pl.Series(name, values.ravel()) for name, values in part.variables.items()
+        )
+
+    by_role = {part.role: part.expver for part in parts}
+    for role in roles:
+        name = f"{era5.EXPVER}_{role}"
+        if role in by_role:
+            expver = pl.Series(name, by_role[role], dtype=pl.String)
+            columns.append(expver.gather(hour_of_row))
+        else:
+            columns.append(
+                pl.repeat(None, len(hour_of_row), dtype=pl.String, eager=True).alias(
+                    name
+                )
+            )
+
+    return pl.DataFrame(columns)

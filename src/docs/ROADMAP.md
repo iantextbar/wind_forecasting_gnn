@@ -10,7 +10,7 @@ Phases from data to paper. Each phase has a target window, a status and exit cri
 ## Current position
 *Updated 2026-11-27.*
 
-Phase 1 is done except ERA5 (download expected to finish between 2026-11-27 and 2026-11-29) and the ONS download-date manifest. Bronze exists for 15 sources (D-028); the ONS, SIGEL and INMET code is merged into `main` (PRs #1 and #2).
+Phase 1 is done except the ONS download-date manifest. Bronze exists for 19 sources (D-028), ERA5 included since 2026-12-03; the ONS, SIGEL and INMET code is merged into `main` (PRs #1 and #2).
 
 Phase 2 is in progress on branch `bronze_eda`. The EDA is organized by question (D-031): notebooks in `src/notebooks/`, code in `scripts.eda`, figures in `src/data/figures/`, per-source profiles from `python -m scripts.eda.profile`. Done: `01_time_conventions` (ONS timestamps are Brasília legal time and label the interval start, D-030 proposed) `02_node_definition` (nodes are stable groups of ONS nodes, N = 156, D-007 proposed) `04_curtailment` (a mask would remove 43% of test node-hours, mostly in daylight; options for D-022 recorded) `03_target_quality` (cleaning rules masking 1.7–4.5% of node-hours, D-032 proposed) and `05_inmet` (few usable stations near the farms, leaning no-go for D-019; INMET time convention and rules, D-033 proposed; ONS clock confirmed for 2021–2026) and `07_spatiotemporal_structure` (train only: leaders sit upwind of followers in 74–92% of node pairs, supporting directed weather edges).
 
@@ -47,6 +47,7 @@ Start drafting the related-work, data and method sections in December, alongside
 - **Exit criteria:** bronze exists for every source, the manifest exists, and the bronze tests pass.
 - **Progress (2026-11-24):** bronze pipeline built (D-028) with Parquet and ArcGIS readers; bronze exists for all ONS and SIGEL sources; 46 tests pass. Remaining: ERA5 and INMET readers and bronze, the ONS download-date manifest.
 - **Progress (2026-11-26):** INMET readers and bronze built (D-028, 2026-11-26 entry): `inmet_horario` 82,187,136 rows, `inmet_estacoes` 9,617 rows, no duplicate keys. Readers now yield chunks, and specs declare a `TextEncoding`. 67 tests pass. Remaining: ERA5 reader and bronze, the ONS download-date manifest.
+- **Progress (2026-12-03):** ERA5 reader and bronze built (D-028, 2026-12-03 entry): `era5_nordeste` 379,333,296 rows, `era5_sul` 191,378,160, `era5_contexto` and `era5_contexto_850` 1,477,190,448 each, no duplicate keys; 131 tests pass. Remaining: the ONS download-date manifest.
 
 ### 2. Bronze EDA and data decisions
 - **Exit criteria:** each of these is recorded in DECISIONS.md:

@@ -30,6 +30,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Decision:** extract the 4 grid cells around each node (the ones bilinear interpolation needs) once, store them in `raw/` (D-001) and cache them on Drive.
 - **Why:** the full grid is far larger than what the nodes need.
 - **Trade-off:** the CDS API queue is slow, and a Zarr store chunked by time is slow to read as point series.
+- 2026-12-03: what landed in `raw/` is full regional grids, not per-node extracts (`raw/SOURCES.md`), and bronze keeps every cell (D-028). Proposal: extract each node's 4 cells in silver. Status unchanged, to be confirmed.
 
 ### D-028 Bronze ingestion architecture
 `Decided` · 2026-11-24
@@ -54,6 +55,11 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **`TextEncoding`** per spec groups how a source writes values as text: null tokens (default `("",)`; INMET observations add `"-9999"`, stations `"F"` and `"NULL"`), the decimal separator, and date/time formats. Tokens are counted per column and token (`null_tokens_to_null` replaces `empty_strings_to_null`). A column may list several formats: the one that parses a chunk's first value is applied strictly to the whole chunk, so mixed or ambiguous formats fail instead of being parsed value by value. A `.` in a number under a `,` separator fails.
   - **Float32 guard:** a text value cast to Float32 must have at most 6 significant digits, which Float32 holds exactly. INMET measurements are Float32: a year as Float64 peaked at 2.5 GB during the sort against 1.5 GB (2018, measured 2026-11-26), with ~2 GB free when VS Code is open. Silver casts to Float64 before arithmetic that accumulates error.
   - The INMET readers (in `readers.py`, format description in `raw_formats/inmet.py`) only take the format apart (archive layout, the three spellings of the station keys and of the column header, columns named by position, row shape, station code against the file name); values stay text for the cast. Station foundation dates stay text: the newer `dd/mm/yy` spelling has two-digit years, resolved in silver.
+- 2026-12-03: ERA5 added as four sources (`era5_nordeste`, `era5_sul`, `era5_contexto`, `era5_contexto_850`; their months overlap in time, so they can't share one), read by `Era5Reader` (format description in `raw_formats/era5.py`).
+  - **Long table, all grid cells:** one row per (`valid_time` UTC, `latitude`, `longitude`). Chosen over a gridded Zarr layer, which would need a second build and metadata path, and over keeping only cells near farms, which would change content and depend on the node definition (D-007).
+  - **Checks in the reader:** exact grid of the CDS request, every hour of the month, units. NaN is kept. `expver` is kept per file (`expver_instant`, `_accum`, `_supplement`) because preliminary (ERA5T) and final values mix within one hour.
+  - **Side files:** `RawReader.side_files` lists further files a raw file is read with (here `i10fg` of 2026-10); the build hashes them and records them in the part metadata.
+  - **Duplicate counting:** parts sorted by their unique keys are now counted by comparing neighbouring rows. The hash-based count took a `contexto` month from 1.5 to 2.4 GB peak and was killed under the 2.2 GB cap; the new one peaks at 1.35 GB.
 
 ### D-030 Time convention of ONS timestamps
 `Proposed` · 2026-11-27
