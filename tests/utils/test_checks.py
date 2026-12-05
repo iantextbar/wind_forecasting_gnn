@@ -7,6 +7,7 @@ from scripts.utils.checks import (
     SchemaMismatchError,
     TimeRange,
     check_columns,
+    count_adjacent_duplicate_key_rows,
     count_duplicate_key_rows,
     find_overlaps,
 )
@@ -50,3 +51,13 @@ def test_shared_endpoint_is_an_overlap():
 def test_long_range_overlapping_a_later_one_is_caught():
     ranges = [("long", hours(0, 20)), ("b", hours(5, 6)), ("c", hours(15, 16))]
     assert find_overlaps(ranges) == [("long", "b"), ("long", "c")]
+
+
+def test_adjacent_duplicate_count_matches_the_general_one():
+    frame = pl.DataFrame({"t": [1, 1, 1, 2, 2, None, None], "n": list("aabaabb")})
+    frame = frame.sort("t", "n")
+    keys = ("n", "t")
+
+    assert count_adjacent_duplicate_key_rows(frame, keys) == 3
+    assert count_duplicate_key_rows(frame, keys) == 3
+    assert count_adjacent_duplicate_key_rows(frame.head(0), keys) == 0

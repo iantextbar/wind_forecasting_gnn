@@ -26,10 +26,16 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Revisit if:** disk or Drive space binds → Zarr with compression.
 
 ### D-003 ERA5 point extraction
-`Proposed` · 2026-11-21
+`Decided` · 2026-12-05 (proposed 2026-11-21, amended)
 - **Decision:** extract the 4 grid cells around each node (the ones bilinear interpolation needs) once, store them in `raw/` (D-001) and cache them on Drive.
 - **Why:** the full grid is far larger than what the nodes need.
 - **Trade-off:** the CDS API queue is slow, and a Zarr store chunked by time is slow to read as point series.
+- 2026-12-03: what landed in `raw/` is full regional grids, not per-node extracts (`raw/SOURCES.md`), and bronze keeps every cell (D-028). Proposal: extract each node's 4 cells in silver. Status unchanged, to be confirmed.
+- 2026-12-03: `06_era5`: bilinear and nearest cell are nearly equal against measured wind (median correlation 0.813 vs 0.811, train). The 202 nodes have 90 distinct nearest cells, and 156 share theirs.
+- 2026-12-04: the point to interpolate at is the node's turbine centre (D-007). The extraction method above is still to be confirmed.
+- 2026-12-05: **decided by the user** (review sheet 4.5), replacing the `raw/` extracts above: silver interpolates `u` and `v` bilinearly from the 4 surrounding bronze cells at each stable group's capacity-weighted turbine centre (D-007); never angles. No bias correction (ERA5 reads a median 1.35 m/s below measured wind; weather only builds edges, D-018).
+  - **Why bilinear:** nearly equal to the nearest cell against measured wind, but it varies smoothly with position, so nodes that share a cell (156 of 202) do not get identical winds.
+  - **Limit to state in the paper:** ERA5 resolves features of several grid lengths (0.25° ≈ 28 km per cell; effective resolution about 100 km or more, *from memory, unchecked*). For farms closer than that, edges follow the regional wind direction: which of i → j or j → i is on is set by the bearing between them, and local differences in wind between them (terrain, sea breeze, wakes) are not represented. Bilinear blending smooths, it does not add that information.
 
 ### D-028 Bronze ingestion architecture
 `Decided` · 2026-11-24
@@ -54,6 +60,57 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **`TextEncoding`** per spec groups how a source writes values as text: null tokens (default `("",)`; INMET observations add `"-9999"`, stations `"F"` and `"NULL"`), the decimal separator, and date/time formats. Tokens are counted per column and token (`null_tokens_to_null` replaces `empty_strings_to_null`). A column may list several formats: the one that parses a chunk's first value is applied strictly to the whole chunk, so mixed or ambiguous formats fail instead of being parsed value by value. A `.` in a number under a `,` separator fails.
   - **Float32 guard:** a text value cast to Float32 must have at most 6 significant digits, which Float32 holds exactly. INMET measurements are Float32: a year as Float64 peaked at 2.5 GB during the sort against 1.5 GB (2018, measured 2026-11-26), with ~2 GB free when VS Code is open. Silver casts to Float64 before arithmetic that accumulates error.
   - The INMET readers (in `readers.py`, format description in `raw_formats/inmet.py`) only take the format apart (archive layout, the three spellings of the station keys and of the column header, columns named by position, row shape, station code against the file name); values stay text for the cast. Station foundation dates stay text: the newer `dd/mm/yy` spelling has two-digit years, resolved in silver.
+- 2026-12-03: ERA5 added as four sources (`era5_nordeste`, `era5_sul`, `era5_contexto`, `era5_contexto_850`; their months overlap in time, so they can't share one), read by `Era5Reader` (format description in `raw_formats/era5.py`).
+  - **Long table, all grid cells:** one row per (`valid_time` UTC, `latitude`, `longitude`). Chosen over a gridded Zarr layer, which would need a second build and metadata path, and over keeping only cells near farms, which would change content and depend on the node definition (D-007).
+  - **Checks in the reader:** exact grid of the CDS request, every hour of the month, units. NaN is kept. `expver` is kept per file (`expver_instant`, `_accum`, `_supplement`) because preliminary (ERA5T) and final values mix within one hour.
+  - **Side files:** `RawReader.side_files` lists further files a raw file is read with (here `i10fg` of 2026-10); the build hashes them and records them in the part metadata.
+  - **Duplicate counting:** parts sorted by their unique keys are now counted by comparing neighbouring rows. The hash-based count took a `contexto` month from 1.5 to 2.4 GB peak and was killed under the 2.2 GB cap; the new one peaks at 1.35 GB.
+
+### D-030 Time convention of ONS timestamps
+`Decided` · 2026-11-27
+- **Decision:** ONS `din_instante` is Brasília legal time (`America/Sao_Paulo`), and each timestamp labels the **start** of the interval it averages. Silver localizes it to `America/Sao_Paulo` and converts it to UTC, the clock of ERA5 and INMET. The study period (2021-10 →) has no daylight saving, so there this is a fixed UTC−3.
+- **Availability:** a value labelled t covers [t, t + step), so it is fully observed only at t + step. At a forecast origin T, the latest usable value is labelled T − step. Treating the label as the observation time leaks one step.
+- **Evidence** (notebook `01_time_conventions`):
+  - **2023-08-15 blackout** (ONS report "RAP 2023.08.15 08h30min"): in all four generation tables (`fator_capacidade`, `geracao_usina_horaria`, both constrained-off tables), wind output first falls in the interval that starts at the event's Brasília time; under UTC the fall would come 3 h later. The size of the fall fits start labels: half-hourly first falls of 0.76–0.77 against a full fall of 0.83, hourly ones of 0.37–0.38 (the event is halfway through the hour). Measured wind speed did not drop.
+  - **Daylight saving:** `fator_capacidade` and `geracao_usina_horaria` skip 00:00 on every daylight-saving start date in their span (10 of 10 and 13 of 13), with no other irregular days. On the days the clocks went back, the repeated 23:00 has one row per node: one of the two hours was dropped or merged.
+  - **Intra-semihour curtailment:** 99.998% of curtailment start and end times fall within the 30 min after their label. 99 exceptions: 97 in 2023-09, filed under the previous half-hour; one with start and end swapped.
+- **Limits:** the event fixes 2023 and the daylight-saving check fixes 2006–2019 for two tables; other years assume the convention did not change. To check per year by lag correlation with INMET, after removing the daily cycle, once stations are matched to nodes (`05_inmet`). `disponibilidade_usina` and `previsao_vs_programado` are not checked yet. A written statement from ONS would make the convention citable.
+- **Before 2019:** the repeated hour at the end of daylight saving is unreliable. Outside the study period.
+- 2026-11-29: `05_inmet` checked the clock in every year from 2021 to 2026: the plants' measured wind best matches INMET (UTC) at an offset of −30 or 0 min each year; a wrong clock would move it by 180 min. The "other years" limit above is resolved for the study period.
+- 2026-12-04: Proposed → Decided by the user on the evidence above. ONS did not answer the email asking to confirm the convention.
+
+### D-032 Target cleaning rules
+`Decided` · 2026-11-29
+- **Decision:** silver masks a node-hour of the target (`fator_capacidade`, per ONS node, before grouping into stable groups, D-007) when any of these holds:
+  - **stuck value:** it is in a run of 3 h or more of one exact non-zero value that is neither held at an output limit (both half-hours limited, output within 0.5 MW of the limit) nor at 95% or more of capacity;
+  - **zero without cause:** output is 0 with no order to stop (limit 0 MW) and no calm (mean valid measured wind below the 3 m/s cut-in), i.e. wind with no limit, or no valid wind reading;
+  - **above capacity:** output exceeds the node's capacity at every later hour by more than 2%;
+  - **capacity missing:** no capacity, and none earlier in the study period to carry forward.
+- **Kept:** calm zeros (real output); curtailment, including orders to stop (D-022); capacity carried forward from the last known value (past only); negative output (6 hours, at least −1.17 MW) set to 0. The 2025-01-03 phantom rows are dropped (D-007).
+- **Effect:** masks 4.46% of train node-hours, 1.66% of validation and 1.95% of test.
+- **Why:** each rule targets a value that the evidence (curtailment limits, measured wind, later capacity) cannot explain as weather-driven output. The longest stuck run lasts 75 days; capacity factors reach 12.2.
+- **Thresholds:** 3 h, 95% and 2% are judgement calls; the notebook shows the counts by run length. Two-hour ties stay unmasked (74% unexplained, but some natural).
+- **Evidence:** notebook `03_target_quality`; code `scripts.eda.target`.
+- 2026-12-04: Proposed → Decided by the user, rules and thresholds as proposed. A masked value counts as missing: in past inputs it lowers the share of capacity present (D-018 amendment); as a target it is not scored.
+
+### D-033 INMET time convention and invalid data
+`Decided` · 2026-11-29
+- **Time:** an INMET observation labelled `L` (UTC, `data` + `hora_utc`) describes the period just before `L` and is available at `L`. Evidence: INMET wind at `L` best matches the plants' measured wind in `[L − 30 min, L)`, then `[L, L + 30 min)`, then `[L − 60, L − 30)`; the extreme columns are named "in the previous hour" (`NA HORA ANT.`).
+- **Mask:** missing speed or direction (including direction without speed); speed above 40 m/s or negative; direction outside 0–360°; a non-calm (speed, direction) pair repeated for 3 h or more.
+- **Convert:** speed and direction to `u`/`v` (meteorological convention); calm gives `u = v = 0`; 0° and 360° both mean north.
+- **Usable station:** at least 80% of the study period's hours with speed and direction (229 of 705 stations).
+- **Effect:** near the farms (stations within 100 km), 37.35% of station-hours masked, almost all missing data; stuck readings are 0.06%.
+- **Evidence:** notebook `05_inmet`; code `scripts.eda.stations`.
+- 2026-12-05: Proposed → Decided by the user, time convention and rules as proposed. Low stakes: with D-019 using ERA5 cells instead of stations, INMET serves only for checks.
+
+### D-034 ERA5 time convention, values and products
+`Decided` · 2026-12-05 (proposed 2026-12-03)
+- **Time:** `valid_time` is UTC. Instantaneous variables describe the moment `valid_time`; `sshf` and `tp` cover the hour ending at it. At a forecast origin T (UTC), values with `valid_time` ≤ T are inputs, subject to D-023.
+- **Values:** NaN (13 `sshf` cells) is masked. Preliminary ERA5T values (`expver` 0005, only 2026-10) are used, and re-downloaded once final, before the test evaluation.
+- **Products:** silver takes `u100`/`v100` from `era5_nordeste` and `era5_sul` only. The context grids stay in bronze until an experiment needs them (weather is used only for edges, D-018). Amended 2026-12-05 (below): the context grids feed the weather-node variant.
+- **Evidence:** notebook `06_era5`; code `scripts.eda.era5`.
+- 2026-12-05: **products amended by the user** (review sheet 4.6c): the context grids are not left unused. `era5_contexto` (`u100`, `v100`, `msl`) and `era5_contexto_850` (`u`, `v` at 850 hPa), 0.5° over 5°N–45°S and 70°W–0°, cover the South Atlantic upwind of the farms, where there are no farms or stations. They feed the weather-node variant (D-019). Time and preliminary data (a, b) are still to be confirmed.
+- 2026-12-05: **time and preliminary data accepted by the user** (review sheet 4.6a–b): values with `valid_time` ≤ T are inputs at origin T (under D-023's assumption). 2026-10 (ERA5T) is re-downloaded once final, before the single test evaluation (D-027); if the final data is not out in time, ERA5T is kept and the paper says so. *Unchecked, from memory:* final ERA5 follows ERA5T by 2–3 months, so October's should appear around early January.
 
 ## Graph and model
 
@@ -66,6 +123,10 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - Edges with learned parameters (e.g. learned distance decay) can't be precomputed.
   - Computing them is cheap and usually faster than reading them back.
 - **Exception:** store edges that are expensive to compute and fixed: correlation- or Granger-based graphs fitted on training data, and sparse top-k edges if computing them becomes a bottleneck.
+- 2026-11-29: evidence for directed weather edges (`07_spatiotemporal_structure`, train only). Among node pairs 20–300 km apart where one node's capacity-factor anomaly leads the other's, the leader is upwind (SIGEL prevailing direction) in 74.2% of 667 pairs on hourly anomalies and in 91.5% of 813 pairs on 24 h smoothed anomalies (50% expected if the lead were unrelated to the wind). Leads are 1–3 h, at implied speeds of 60–100 km/h, faster than the hub-height wind (*inference:* weather systems moving faster than the local wind, or the 1 h resolution). A static edge source from each farm's prevailing direction is therefore a strong comparison for the ERA5-driven edges.
+- 2026-12-03: `06_era5` (train): the lead between nodes follows ERA5's hourly direction, weakly (median 1 h lead asymmetry +0.020 with the wind from i to j, −0.017 reversed). The direction is steady (0.88) and within a median 8° of SIGEL's, so hourly and prevailing-direction edges will often agree.
+- 2026-12-05: **fixed prevailing-direction edge source added** (decided by the user, review sheet 4.4). i → j when j lies within 45° of where i's prevailing wind (SIGEL `DIRECAO_PREDO`, circular mean over the node's farms) blows to; one graph, computed once. It is the comparison that isolates the paper's claim: hourly weather beats the usual wind direction, which needs no weather data. A learned static adjacency can absorb any fixed pattern, so only the part of the weather graph that changes hour to hour can show a gain over it. Wake-interference edges (ROADMAP ideas) stay optional. How edges use the wind: D-035; the full ablation: D-037.
+- 2026-12-05: `06_era5` §6 (train, windy hours, hard 45° rule, pairs 20–300 km in one region): the hourly ERA5 edge differs from the fixed SIGEL edge in **7.1% of the northeast's edge-hours** (7,014 ordered pairs; median pair 1.9%) and **33% of the South's** (41 pairs; median 25.6%). Per node, the hourly direction is more than 45° from its mean in 3.9% of hours in the northeast (steadiness 0.88) and 50% in the South (0.29). In the northeast, with 93% of the nodes, a hard mask can add little over the fixed direction; a gain from hourly weather has to come from speed (D-035), the South, or weather nodes (D-019). Report by region (D-037).
 
 ### D-005 Always add self-loops
 `Proposed` · 2026-11-21
@@ -74,16 +135,35 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Requires:** a test for the case of a node with no incoming edges.
 
 ### D-006 Edge-builder output format
-`Open` · 2026-11-21
+`Decided` · 2026-12-05 (open since 2026-11-21)
 - **Options:** dense mask/adjacency `[B, T, N, N]`, or top-k neighbour indices and weights `[B, T, N, k]`.
 - **Constraint:** every edge source must produce the same format, so fix it early. Depends on D-007.
 - **Constraint:** the format must also cover edges between two node types (D-019): one tensor per relation, of shape `[B, T, N_dst, N_src]` (or top-k per relation). A farms-only format would have to be redone.
+- 2026-12-05: with ERA5 cells as the second node type (D-019), the relations are farm → farm (152 × 152, dense), cell → farm (152 × a few hundred to about 1,000 cells, dense is about 0.5 GB per layer at B = 32, T = 24, 4 heads) and cell → cell (local neighbours only: dense over 1,000 cells would be about 6 GB per layer). So the format must allow a dense relation and a fixed-neighbour one side by side.
+- 2026-12-05: **decided by the user:**
+  - **Dense, not top-k.** Every edge source returns `Edges(mask: [B, T', N_dst, N_src] bool, features: [B, T', N_dst, N_src, F] | None)`; a missing edge becomes −∞ before the softmax. At B = 32, a 168 h window and N = 152: mask 124 MB, attention scores about 1 GB per layer (4 heads, fp16). Why: it fits an L4, the layers stay plain tensor code (D-016), and learned attenuation over all pairs (D-035) needs every pair present, which top-k would cut before the decay sees it.
+  - **Time axis kept, of length T' = T or 1:** one graph per input hour, or one graph from the weather at the forecast origin (both allowed by D-018). Edge features are computed on the GPU per batch (D-004), never stored: about 6 features per pair cost about 1.5 GB at T' = 168 and about 9 MB at T' = 1. The model design (phase 7) chooses; builders do not change.
+  - **One entry per relation:** the graph is a mapping from relation name to its edges (`"farm→farm"` now). Only dense `Edges` and `farm→farm` are built now, because the heterogeneous graph (D-019) is an idea, not a decision. If it goes ahead, a `NeighbourEdges` type (each cell's fixed nearby cells) is added for cell → cell, where dense would need about 6 GB per layer.
 
 ### D-007 Number of nodes N, and dense vs. top-k attention
-`Open` · 2026-11-21
+`Decided` · 2026-11-21
 - **Question:** how many nodes N (plants or conjuntos) the model will have.
 - **Memory:** attention scores grow with B·T·N²·heads per layer. At fp16 with batch 32, a 168 h window and 4 heads: ~1.7 GB per layer at N = 200, ~11 GB at N = 500.
 - **Mitigations:** top-k neighbours in fixed-shape tensors (memory grows with N·k), or compressing the time axis before spatial mixing (as Graph WaveNet does).
+- 2026-11-29: window length (`07_spatiotemporal_structure`): the anomaly autocorrelation is 0.92 at 1 h, 0.42 at 24 h and 0.05 at 168 h (below 1/e from 27 h), so a 168 h input window covers the target's memory.
+- **Node definition: stable groups of ONS nodes.** `02_node_definition` counts 155 after linking `BA4ECLA` (at most 152 active in a month, 152 with target capacity). Two ONS nodes are in one group when some plant was published under both, directly or through a chain of plants (`scripts.eda.nodes.stable_groups`, from the plant-detail table's plant → conjunto history). Plants never move between groups, but newly commissioned plants join them.
+  - **Target:** hourly generation and installed capacity summed over the group's member nodes in `fator_capacidade`, so the target stays the published one. Position: capacity-weighted centre of the group's SIGEL turbines (amended 2026-12-04, below).
+  - **Why:** ONS conjuntos are reorganized (240 of 1,082 plants were published under more than one node since 2021-10), so an ONS node's capacity factor is not comparable across a reorganization. Plants would be stable but give N = 1,082, about 50 GB per dense attention layer at the sizes above; stable groups need about 1 GB, so dense attention stays possible. Plant-level output also reproduces the target only approximately (95.2% of node-hours within 1% of capacity; cause open).
+  - **Price:** 17 groups merge several ONS node ids, so for earlier periods the graph is coarser than what ONS operated then.
+  - **Evidence:** notebook `02_node_definition`.
+- 2026-11-27: Open → Proposed (stable groups), waiting for the user's confirmation.
+- 2026-12-04: Proposed → Decided by the user (stable groups). Reasons, in order of weight: the conjunto is the level ONS operates at (*not verified against ONS documents*); the target is published at that level, and plant detail reproduces it only approximately; groups stay comparable across reorganizations; lower cost. Cost alone does not justify it, since top-k edges would make plants affordable. ONS nodes as published (N = 204, about 1.8 GB per layer) were also affordable.
+- 2026-12-04: checks on data through 2026-11-19. Each group's plants are now under one ONS node (`CJU_CESEM` and `CJU_CESERA` merged into `CJU_CEESER` on 2026-10-29). `BA4ECLA` (target) is `CJU_BA4ECLA`, a member of the `BACLA2X` group, so the alias leaves 155 groups; `CJU_BAPND`, `CJU_BAVDB` and `CJU_PISR0B` have no installed capacity in the study period, leaving about 152 usable. `RNESF4` moved into `CJU_RNMNR` in 2023 and has no earlier target rows. 54 groups gained plants after their first (312 plants). Reproduced in `02_node_definition` §8 (`scripts.eda.nodes.group_composition`); 75 registry wind plants never appear in the plant detail, 62 of them in a target conjunto.
+- 2026-12-04: **dense attention** (decided by the user). At about 152 nodes it is affordable, and top-k would add a choice of k for little expected gain (*judgement, not tested*).
+- 2026-12-04: **group details** (decided by the user).
+  - **Members missing:** past inputs use capacity factor over the members present, plus the share of expected capacity present (D-018). Expected means the members that exist at that date, not every id the group ever had. The target is scored only when all expected capacity is present. How many hours this masks is not yet counted.
+  - **Ids:** `BA4ECLA` and `CJU_BA4ECLA` are linked by an explicit alias table.
+  - **Position:** capacity-weighted centre of the group's turbines, filtered by commissioning date (SIGEL is a current snapshot); ERA5 `u`/`v` are read at that point. Groups without turbines fall back to collector coordinates. `02_node_definition` §8 (`scripts.eda.nodes.turbine_centres`; operating = `OPERACAO` in `Sim`, `Operação`, a field coded inconsistently): 144 groups, farthest turbine from the centre a median 7.1 km, 90% within 16.2 km, maximum 56.5 km; collector coordinates are a median 2.1 km from the centre, 90% within 9.6 km, maximum 49.3 km.
 
 ### D-016 GNN layers on dense tensors
 `Proposed` · 2026-11-21
@@ -98,14 +178,55 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Leakage:** edges used to forecast t+1…t+h may only use weather up to t. They are built from the input window, or fixed at the forecast origin for the whole horizon.
 - **Wind direction:** ONS gives wind speed but no direction, so direction comes from ERA5 (u/v at 100 m) or INMET stations. Interpolate u/v, never angles.
 - **Requires:** the weather-as-features control (D-026).
+- 2026-12-04: amended by the user: every model also gets, as a node feature, the share of the node's expected capacity present at each past hour (members without a row, and values removed by D-032). It is never an input for hours after the forecast origin.
+- 2026-12-04: amended by the user: every model also gets each node's past curtailment flag as an input channel (only up to the forecast origin). Open: whether ONS publishes the limit in real time or only after the fact.
+- 2026-12-05: farm nodes still carry no weather. The weather-node variant (D-019) adds a second node type, ERA5 cells, that carries weather as its features; weather still reaches farms only through edges. Proposed: state the curtailment-flag availability together with the ERA5 assumption (D-023), as one hindcast assumption.
+- 2026-12-05: **accepted by the user**: the paper states one hindcast assumption covering both the past curtailment flag and ERA5 at t (D-023): inputs are used as published after the fact. Whether ONS publishes the limit in real time is still worth checking, because it decides how the assumption is worded, not the design.
 
 ### D-019 Heterogeneous farm + weather-station graph
-`Open` · 2026-11-21
+`Decided` · 2026-11-21 (reworked 2026-12-05: ERA5 cells instead of stations)
 - **Idea:** a variant with two node types, wind farms and INMET weather stations. Stations carry weather observations as node features, and station → farm edges follow the upwind direction. Here D-018 applies to farm nodes only.
 - **Why:** INMET observations are real measurements, available at the time they're reported (no reanalysis leakage, D-023). Upwind stations see a weather change before the farm does.
 - **Trade-off:** message passing between two node types is written by hand (D-016). INMET has gaps, 9999 codes and station outages, so station features need a mask. Gold gains station features `[T, S, F_s]` with a mask, and farm–station geometry `[N, S]`.
 - **Requires:** its own control: a farms-only graph whose nodes get the same station data as inputs.
 - **Go/no-go:** build the farms-only model first; add this variant only if that model works by the date in ROADMAP.md. The number of INMET stations near the farms (bronze EDA) decides whether it's worth it.
+- 2026-11-29: `05_inmet`: of 202 nodes, 16 (8%) have a usable INMET station (wind present in at least 80% of the study period's hours) within 25 km, 35 (17%) within 50 km and 74 (37%) within 100 km, through 4, 10 and 22 distinct stations; the stations near the farms miss 37% of their hours. A station-to-farm graph would reach a minority of nodes through few stations. Leaning no-go; the decision stays with the user.
+- 2026-12-05: **decided by the user: no INMET stations; the second node type is ERA5 grid cells** (review sheet 4.1, 4.6c).
+  - **Why not stations:** besides the sparse coverage, 80% of SIGEL prevailing directions are 90–135° (from the east to south-east), so the northeast's upwind side is the Atlantic, which has no stations; the inland stations are mostly downwind. Distant upwind weather has to come from ERA5.
+  - **Variant:** cells from the context grids (D-034) carry ERA5 weather as node features; cell → farm edges follow the flow (alignment and speed, lag ≈ distance / speed); cell → cell edges are local only (D-006). Farm nodes stay weather-free (D-018). Cells are thinned to a few hundred to about 1,000: a coarser grid, the cells upwind of the farms, or those that back-trajectories pick (D-036). This also replaces interpolating weather to farms with a learned mapping.
+  - **Control:** the farms-only model with the same cell data as inputs.
+  - **Leakage:** as D-023.
+  - **Before committing:** an EDA check that the wind over upwind ocean cells at t helps predict a node at t + 4…8 h, and whether the best distance grows with h. Run only after asking the user. If it shows nothing, the variant becomes future work.
+  - **Go/no-go:** unchanged (ROADMAP phase 7): only if the farms-only model works by then.
+  - **Precedent named by the user:** Wang F. et al. (2022), a hierarchical directed graph with wind-speed and power nodes (not checked here).
+
+### D-035 How weather edges use the wind
+`Proposed` · 2026-12-05
+- **Idea (the user's):** i → j when the wind at i blows toward j. Plain GAT cannot work out distance from coordinates given as node features, so geometry enters as edge features: distance and bearing (static), alignment cos θ between the wind and the bearing i → j (hourly), and travel time τ ≈ distance / (speed · cos θ). The clean test: a **hard mask** (edge on or off by alignment) against **soft edge features** that attention learns to use.
+- **Travel time:** τ blows up as cos θ → 0 and turns negative against the wind. Feed the along-wind distance d·cos θ, the crosswind distance d·sin θ and the speed, and use τ only where cos θ is clearly positive. The delay can enter as a feature or by reading i's history at t − τ.
+- **Learned attenuation instead of a cutoff** (the user's): keep distant edges and learn how fast influence fades, simplest first:
+  - a kernel `w = exp(−(d/ℓ)^p)` with ℓ and p learned (DCRNN's kernel, not fixed);
+  - a small MLP on a radial-basis expansion of distance (as in SchNet), optionally constrained to decrease;
+  - **wind-conditioned decay:** ℓ depends on speed and alignment, so influence fades slowly along the wind and fast across it. This is the soft form of the hard mask, so one edge function covers the mask, the fixed direction and the hourly wind as special cases.
+- **Design points:**
+  - Softmax gives only relative weights: a node whose neighbours are all far still gives them total weight 1. Apply the decay as a gate outside the softmax (`h_i' = Σ α_ij · w_ij · W h_j`) and keep the self-loop (D-005) so distant neighbours compete with the node's own history.
+  - No cutoff means a fully connected graph: affordable with dense attention over 152 nodes (D-007). The 2,000 km South–northeast pairs are left for the decay to switch off.
+  - A learned static adjacency (Graph WaveNet style) can absorb any fixed decay; the ablation (D-037) must show what the wind-conditioned part adds.
+- **Evidence so far** (train):
+  - Leads between nodes imply 60–100 km/h, faster than the hub-height wind (`07` §3). *Inference:* the 850 hPa wind, which carries weather systems, may time edges better than the 100 m wind.
+  - In the northeast, ERA5's hourly direction stays within a median 8° of SIGEL's (`06` §5). *Inference:* there, speed varies more than direction, so if hourly weather helps it will show in the soft form rather than the hard mask.
+  - `07` §5: Rio Grande do Norte leads Ceará and Piauí. The forward-minus-reverse gain peaks at h = 6–7 for pairs 200–300 km apart (+0.033 R², 90% of 88 pairs); a weaker one (+0.012 R²) peaks at h = 15–18 for 400–500 km, about 28 km/h. Most of the shared variation arrives within a few hours.
+- **Status:** proposed for phase 7; the choice between forms is made on validation.
+
+### D-036 Path-consistent edges from back-trajectories
+`Proposed` · 2026-12-05
+- **Idea (suggested in the user's notes):** from each farm, trace the air backwards through the hourly ERA5 wind field for H hours. The cells and farms the air passed through become sources, with lag = travel time. An edge exists only if the flow was consistent along the whole path, not just aligned at the two ends. This sets the method apart from endpoint-alignment methods (WD-STGNN, DGTK-Net, as named in the notes; not checked here).
+- **Leakage:** a back-trajectory from j at t shows where the air now at j came from. To forecast t + h, the relevant air is what will reach j by t + h, which needs winds after t. Use the wind field frozen at t, traced back for h hours: only data up to t, under a stated frozen-field assumption. Required test: changing winds after t does not change the edges.
+- **Level:** 100 m (friction slows it) or 850 hPa (moves with weather systems); compare.
+- **Cost:** cheap and without learned parameters, so it can be precomputed and stored sparse (the D-004 exception).
+- **Expected (*inference*):** under the northeast's steady trades, paths are nearly straight, so path consistency and endpoint alignment mostly agree there; they should differ where the flow curves (the South's fronts). Over the northeast, trajectories end in ocean cells, so the method pairs with D-019: trajectories choose which cells connect to each farm, which also thins the cells.
+
+## Training and efficiency
 
 ## Training and efficiency
 
@@ -129,7 +250,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Decision:** training results are reproducible statistically, not bit for bit.
   - Fix every seed: Python, NumPy, torch and the DataLoader workers.
   - Don't force deterministic GPU algorithms.
-  - Run every configuration with several seeds (how many: D-015) and report mean ± spread.
+  - Run every configuration with several seeds (how many: D-021) and report mean ± spread.
   - Compare edge sources on the same set of seeds. Don't claim a difference smaller than the seed spread.
 - **Why:** bit-exact reruns hold only on the same GPU model, driver and torch/CUDA versions. Colab guarantees none of these: L4, A100 or T4 depending on the day, a preinstalled torch that changes over time, and bf16 vs. fp16 by GPU (D-009). Forcing determinism would also slow training, and operations without a deterministic implementation raise errors.
 - **Scope:** training only. The data pipeline must be exactly reproducible: sort outputs before writing each layer, because Polars `group_by` doesn't keep row order unless given `maintain_order=True`.
@@ -167,6 +288,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 `Open` · 2026-11-21
 - **Question:** the number of ablations × seeds × folds the compute allows.
 - **Where:** to be set in ROADMAP.md (phase 2). D-012, D-013 and D-021 depend on it.
+- 2026-12-05: **deferred by the user.** Current means: Colab Pro (basic tier) on an L4. The user is checking whether training can run on the university's server, which would change the budget a lot; decide once that is known. D-021's seed count and D-037's core steps wait with it.
 
 ### D-029 Optional run logs by step
 `Decided` · 2026-11-24
@@ -174,6 +296,16 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Why:** costly steps (full rebuilds, training) need a record that outlives the terminal; quick runs don't. Grouping by step keeps data and model logs apart.
 - **Colab:** set `$WIND_GNN_LOG_ROOT` to a Drive folder, since the runtime's disk is wiped when a session ends.
 - **Code:** `scripts.utils.log` (`setup_logging`, `new_log_file`) and `scripts.utils.paths.resolve_log_root`. `src/logs/` is gitignored.
+
+### D-031 How the EDA is organized
+`Decided` · 2026-11-27
+- **Decision:** one notebook per question, not per source, in `src/notebooks/` (`01_time_conventions`, `02_node_definition`, `03_target_quality`, `04_curtailment`, `05_inmet`, `06_era5`, `07_spatiotemporal_structure`). Each ends with the decision it supports, recorded here. Queries and checks live in `scripts.eda` (tested); notebooks only call them and plot. Per-source health profiling (nulls, missing rows, duplicates, ranges) is a script, not a notebook.
+- **Why:** most phase-2 decisions need several sources at once (curtailment: capacity factor + both constrained-off tables; node definition: capacity factor + registry + SIGEL). Code in the package can be tested and reused by silver's validation.
+- **Plots:** plotly. Notebooks are committed with their outputs, after a clean run, and show the git commit and the bronze fingerprints. The renderer also embeds a PNG, because GitHub does not show interactive plotly output. Exports go to `src/data/figures/<layer>/<notebook>/` (HTML and PNG; gitignored, rebuilt by rerunning).
+- **Memory:** every query selects its columns up front and streams (`collect(engine="streaming")`). Two queries crashed the 3 GB WSL machine: a full read of the 83M-row plant-detail table, and a `group_by` over (plant, half-hour) on it (tens of millions of groups; streaming does not help when the result itself is that large). Such counts come from part-by-part processing or from what bronze already recorded (`scripts.eda.bronze.part_metadata`). Notebooks run under a memory cap, so a runaway query kills the kernel and not WSL: `systemd-run --user --scope -p MemoryMax=2200M -p MemorySwapMax=0 uv run jupyter nbconvert ...`.
+- **Profiles:** `uv run python -m scripts.eda.profile [--source NAME]` writes `src/data/profiles/bronze/<source>.{md,json}` and `index.md` (gitignored): column statistics, monthly coverage, gaps on each entity's grid by length, and duplicate keys split into exact copies and conflicting rows, with the columns in which they differ. Mixed-type tables are profiled on their wind rows only.
+- **Data snooping:** quality checks may use every period. Anything that shapes the model (window length, features, correlation graphs) is analysed on train only (D-020).
+- **Dependencies:** `plotly`, `kaleido` (PNG export, uses the local Chrome), `ipykernel`, `nbconvert`, in the `eda` dependency group. Local `uv` installs it by default; `pip install` on Colab does not.
 
 ## Evaluation and baselines
 
@@ -185,28 +317,60 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - test: 2025-11 → 2026-10
 - **Why:** curtailment information (`flg_geracaorestrita`, curtailment reasons) exists only from 2021-10, and curtailment must be handled explicitly. Full years cover the whole seasonal cycle, including the northeast's strong wind season (roughly Jul–Nov).
 - **Requires:** everything fitted on data (scalers, correlation graphs) is fitted on train only.
+- 2026-11-27: finding (bronze EDA): curtailment grew from 1.0% of node half-hours in 2021 (Oct–Dec) to 1.5% (2022), 9.0% (2023), 24.1% (2024), 41.3% (2025) and 40.0% (2026 to date); estimated energy lost went from 0.15% to about 20%. Validation and test are far more curtailed than train. Status unchanged; revisit with `04_curtailment`.
+- 2026-11-27: `04_curtailment`: the splits also differ in *why* output is limited: reliability limits (CNF) dominate train (58% of limited half-hours), energy limits (ENE, in daylight) dominate test (65%). Status unchanged; whether this needs a different split depends on D-022.
+- 2026-12-04: kept by the user after `04_curtailment` and D-022. With available power as the target, the target means the same in every split; what still shifts is the past curtailment flag (10.1% of train half-hours, 41.0% of test) and which hours the main score uses (test daylight under-represented). The shift is reported, with metrics by hour of day. Rejected: an earlier test year (shrinks train to about two years and tests a past regime) and random or blocked splits (neighbouring hours leak between splits). Rolling origins within the test year stay optional (D-021).
 
 ### D-021 Folds and seeds
-`Proposed` · 2026-11-21
+`Decided` · 2026-12-05 (proposed 2026-11-21; seed count may rise with D-015)
 - **Decision:** one chronological split (D-020) with 5 seeds. Add rolling-origin folds only if the compute budget (D-015) allows.
 - **Why:** the deadline; seed spread is what D-011 reports.
+- 2026-12-04: the optional addition is rolling origins within the test year (e.g. four quarters, retraining before each), at about 4× the runs. It shows stability over time; it does not change which hours are curtailed.
+- 2026-12-05: **decided by the user** (amends the 5 seeds above):
+  - **Tuning** (phase 7, on validation): 1 seed per configuration.
+  - **Final runs** (the D-037 ladder, controls and baselines): 3 seeds, the same seeds for every model, so edge sources are compared on paired differences. A comparison whose gap is within the seed spread gets 2 more seeds (5 in total). If the university's server becomes available (D-015), all final runs may use 5.
+  - **Diebold–Mariano test** on the test-period errors for the key pairs of the ladder (each step against the one before, and the proposed model against the strongest baseline), per horizon band, with a variance estimate that allows for autocorrelated errors (forecast errors overlap across horizons and hours). It gives significance from variation over time; the seeds give it from training randomness. Both are reported.
+  - **Why:** the gaps the paper claims are likely small (in the northeast the hourly and fixed graphs agree in 93% of edge-hours, D-004), and D-011 forbids claiming a gap smaller than the seed spread, which needs more than one seed to measure. Seeds multiply the cost, so they are spent only on final runs.
+  - Folds: one chronological split (D-020); rolling origins stay optional.
 
 ### D-022 Horizon and metrics
-`Proposed` · 2026-11-21
-- **Horizon:** h = 1…6 h is the main result, reported per horizon; h stays configurable. Without observed weather after t as an input, skill over persistence shrinks after a few hours.
-- **Metrics:** MAE and RMSE on capacity factor, which is comparable across nodes, per horizon; plus a skill score against persistence.
-- **Masking:** curtailed and missing time steps are masked out of both the loss and the metrics.
+`Decided` · 2026-11-21
+- **Horizon:** h = 1…12 h, reported per horizon; the main result is the band 4–8 h (amended 2026-12-04, below). h stays configurable.
+- **Metrics:** MAE and RMSE on capacity factor, which is comparable across nodes, per horizon; plus a skill score against the strongest simple baseline at each horizon (amended 2026-12-04, below).
+- **Masking:** missing time steps are masked out of both the loss and the metrics. Curtailed steps: see the 2026-12-04 entry below (amended).
+- 2026-11-29: horizon (`07_spatiotemporal_structure`, train): persistence beats the month-and-hour climatology up to about 4 h (RMSE 0.094 at 1 h, 0.264 at 6 h, climatology 0.217); persistence with the daily cycle added back, up to about 7–8 h. This supports h = 1–6 h as the main result.
+- 2026-11-27: finding (bronze EDA): masking curtailed steps would remove about 40% of validation and test targets. If curtailment happens mostly in windy hours (to check in `04_curtailment`), masking biases the evaluation toward calm conditions. Compare with predicting the unconstrained output (`val_geracaoreferencia`, an ONS estimate).
+- 2026-11-27: `04_curtailment` results. A mask on the hourly target removes 10.7% of train, 40.6% of validation and 43.0% of test node-hours. Curtailment is concentrated in daylight (energy limits, ENE): about 85% of test node half-hours between 09 h and 13 h are limited, so a masked test is mostly night hours. It also rises with wind up to about 10 m/s (train: 2% at 1–2 m/s, 20% at 10–11 m/s). ONS's unconstrained estimate (`val_geracaoreferencia`) misses measured output by 13.5–20.6 MW on average where no limit applies (mean output 68–92 MW), so it is a poor stand-in target. Options: **A** mask curtailed steps and report metrics by hour of day and split with the share scored (recommended); **B** use the unconstrained estimate as target on curtailed steps; **C** forecast output including curtailment. Past curtailment enters as an input channel in every option (the limit is set in real time). Waiting for the user's decision.
+- 2026-12-04: **curtailed steps** (decided by the user; option B, restricted). Masking every curtailed step was rejected: it removes 39–43% of validation and test, mostly in daylight.
+  - **Training target:** on a curtailed half-hour where every plant of the ONS node has valid measured wind (`flg_dadoventoinvalido` = 0), the target is ONS's estimate `val_geracaoreferencia`, never below measured output. Other curtailed half-hours are masked. About 4% of train and 7% of validation targets are masked instead of 10% and 39% (ONS-node half-hours; likely higher after aggregation to hours and stable groups, not yet counted).
+  - **Inputs:** measured output plus the past curtailment flag (D-018 amendment); the estimate is never an input.
+  - **Evaluation:** the main result is scored on measured, uncurtailed hours only. A second result scores all hours with the estimate on curtailed ones, labelled as such, and is reported by hour of day.
+  - **Evidence** (`04_curtailment` §5, `scripts.eda.curtailment`; train and validation only, unlimited half-hours where the estimate can be checked): with all wind valid, the estimate's bias is +1.0 MW (train) and +2.7 MW (validation), mean absolute error 9.6 and 12.1 MW (mean output 67 and 95 MW). With some wind missing it is −26.5 and −19.6 MW, error 28.9 and 24.8 MW. Cause, from ONS procedure RO-AO.BR.13 Rev. 09 (18/06/2026), item 5.2.2.5: a plant with failed wind or availability data is left out of its conjunto's estimate. The estimate comes from each plant's wind-to-power curve applied to measured wind every half-hour (items 4.10, 5.2.2.2); new plants without a curve use past generation (5.2.2.7). Per-node bias corrections fitted on train made validation worse (15.4 → 23.7 MW), and summed plant estimates (`val_geracaoestimada`) match the node estimate.
+  - **Limits:** accuracy is checked only on unlimited half-hours; it is assumed, not shown, during limits. Whether older data was recalculated under the current revision is unknown. The curve-fitting rules (Submódulo 2.4) were not read.
+  - **Check:** training on the estimate should not raise error on measured, uncurtailed test hours; compare with the plain mask.
+- 2026-12-04: **horizon** (decided by the user, before any model result). Main band 4–8 h; results reported for 1–12 h, which costs nothing since the model forecasts all horizons at once. Below about 4 h persistence leaves little to gain; 4–8 h is intraday. Headline: skill against persistence with the daily cycle added back (`CF(t) − mean(t) + mean(t + h)`, means per node, month and hour, fitted on train), the best simple forecast at 4–8 h (`07` §1), averaged over 4–8 h. No weather forecasts as inputs: day-ahead is out of scope.
+  - **Evidence:** `07_spatiotemporal_structure` §4 (train, best node chosen on the first half and scored on the second): beyond a node's own anomaly at t, the best upstream node's anomaly at t adds a median 0.03 R² at 4–10 h, about 5% of the variance the node's own history leaves (own R² 0.45 at 4 h, 0.24 at 8 h). The best upstream node beats the best downstream one at 74–75% of 68 nodes at 2–4 h, 68–71% at 5–8 h and 60–62% at 9–12 h (50% if direction did not matter). It stays about 100 km away instead of moving farther as h grows, so the signal at 4–8 h is not plain advection from far upstream (*inference*). Single best node, linear, static SIGEL direction: a graph combining many nodes may gain more (not tested).
+- 2026-12-04: Proposed → Decided (horizon, metrics and curtailed steps).
 
 ### D-023 ERA5 reanalysis leakage
-`Open` · 2026-11-21
+`Decided` · 2026-11-21
 - **Problem:** ERA5 is a reanalysis. Its value at time t comes from data assimilation over a window that can include observations made after t, and its public release lags by days. Using ERA5 at t as "available at t" can leak a little future information, through the edges (D-018) as much as through inputs.
 - **Options:** state it as an assumption in the paper; lag the ERA5 inputs; use INMET observations as the live weather source (see D-019).
 - **Decide before:** the silver layer.
+- 2026-11-29: `05_inmet`: INMET is too sparse near the farms to be the live weather source (see D-019's note), so ERA5 stays the weather source; the choice is between stating the assumption and lagging ERA5.
+- 2026-12-03: `06_era5` (train): lagging ERA5 by 1, 3, 6 and 120 h lowers its speed correlation with measured wind from 0.81 to 0.80, 0.73, 0.59 and 0.38; the median direction change is 2.6°, 6.7°, 10.8° and 10.9°.
+- 2026-12-05: **Open → Decided by the user: both.**
+  - **Main runs:** ERA5 at t is an input at origin t, stated as an assumption: the study is a hindcast that uses data as published after the fact. Stated together with the curtailment-flag availability (D-018) as one assumption (accepted 2026-12-05).
+  - **Sensitivity run:** each weather-driven model is rerun with ERA5 lagged by the length of ERA5's assimilation window, so that no observation made after t can reach the edges. About 12 h, from memory of ECMWF's documentation; to be checked before the run. If the gain of hourly weather edges over the fixed-direction edges (D-004) survives the lag, leakage did not produce it.
+  - **Why it matters:** leakage would help exactly the weather-driven edges and the weather-as-features control (D-026), not the distance or fixed-direction baselines, so it would inflate the gap the paper claims.
+  - **Rejected:** a 120 h lag. It imitates ERA5's publication delay, but weather 5 days old is close to the usual wind (speed correlation 0.38), so that run would mostly reproduce the fixed-direction source and say little about leakage.
+  - **Cost:** one extra configuration per weather-driven model (D-015).
 
 ### D-024 Simple baselines
 `Decided` · 2026-11-21
 - **Decision:** persistence, diurnal persistence (the same hour yesterday), and per-node linear AR(p) on lagged values.
 - **Why:** at short horizons persistence is hard to beat, and reviewers check it first. These baselines also catch pipeline bugs.
+- 2026-12-04: add persistence with the daily cycle added back (`CF(t) − mean(t) + mean(t + h)`, means per node, month and hour, fitted on train): the strongest simple forecast at 4–8 h (`07` §1) and the headline reference of D-022.
 
 ### D-025 Further baselines
 `Proposed` · 2026-11-21
@@ -217,6 +381,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - Optional: ONS's own forecast (`previsao_vs_programado`) as an operational reference. It's keyed by `cod_usinapdp` and made day-ahead, so it may only be comparable for aggregates.
 - **Open within it:** which edges the GNN baselines get (fully connected, distance-based, or their own learned adjacency).
 - **Optional:** variants of AR and the no-graph model with weather inputs (ARX).
+- 2026-12-04: include a distance-based graph with about the same number of neighbours as the weather-driven graph, to separate the effect of sparsity from that of wind direction (agreed with the user).
 
 ### D-026 Weather-as-features control
 `Decided` · 2026-11-21
@@ -227,3 +392,18 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 `Decided` · 2026-11-21
 - **Decision:** model development iterates on validation only, up to a design freeze (date in ROADMAP.md). After the freeze: no architecture changes, only the final runs. The test set is evaluated once, after the freeze. A poor test result is reported; it doesn't reopen development.
 - **Requires:** every variant tried is logged in W&B, so the paper can say honestly what was explored.
+
+### D-037 Edge-source ablation
+`Proposed` · 2026-12-05
+- **Decision:** the paper's main experiment is a ladder in which each step adds one thing:
+  1. no graph (D-025);
+  2. distance, fixed kernel, with a matched number of neighbours (D-025);
+  3. learned distance decay (D-035);
+  4. fixed prevailing direction (D-004);
+  5. hourly ERA5, hard mask (D-035);
+  6. hourly ERA5, soft features with wind-conditioned decay (D-035);
+  7. plus weather nodes, with cells chosen by back-trajectories (D-019, D-036).
+- **Controls:** weather as node features (D-026); a GNN with a learned adjacency (D-025); ERA5 lagged by the assimilation window (D-023).
+- **Core vs optional:** proposed core 1, 2, 4, 6 and 7; optional 3 and 5. The compute budget decides (D-015): each step runs with every seed (D-021).
+- **Report by region** (northeast vs South): the trade winds keep the northeast's graph nearly static, while fronts make the South's vary (the user's hypothesis, confirmed by `06` §6: the hourly edge differs from the fixed one in 7% of edge-hours in the northeast and 33% in the South). A pooled score is dominated by the northeast (93% of nodes), where steps 4 and 5 will be close. The South has 13 nodes, so its result is noisy.
+- **Scope (*inference*):** steps 6 and 7 are new model code in phase 7, which ends on Jan 10 (ROADMAP). If time runs short, 7 is the first to go, as D-019 already is.

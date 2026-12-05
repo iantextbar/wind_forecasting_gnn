@@ -280,6 +280,9 @@ def test_metadata_names_the_run_log(paths):
 class RowByRowReader:
     """A Parquet file as one chunk per row, like an archive of many tables."""
 
+    def side_files(self, path: Path) -> tuple[Path, ...]:
+        return ()
+
     def scan(self, path: Path) -> Iterator[pl.LazyFrame]:
         frame = pl.read_parquet(path)
         for index in range(frame.height):

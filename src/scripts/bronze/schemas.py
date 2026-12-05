@@ -4,7 +4,8 @@ Schemas were surveyed from the raw files: ONS downloaded on 2026-11-20, SIGEL an
 INMET on 2026-11-24 (INMET surveyed on 2026-11-26). Type drift between raw files is
 noted next to the column; ``casting.py`` converts every file to these dtypes. Units
 follow each source's data dictionary (ONS PDFs, SIGEL layer metadata
-``camada_<n>_metadata.json``) or, for INMET, the units in its column headers.
+``camada_<n>_metadata.json``), for INMET the units in its column headers, and for ERA5
+the NetCDF attributes (``raw_formats.era5.UNITS``).
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ Schema = dict[str, pl.DataType]
 INSTANT = pl.Datetime("ns")
 # ArcGIS dates are milliseconds since 1970 in UTC, so SIGEL dates are UTC-aware.
 ARCGIS_DATE = pl.Datetime("ms", time_zone="UTC")
+# ERA5 times are seconds since 1970 in UTC.
+ERA5_TIME = pl.Datetime("ms", time_zone="UTC")
 
 # --- ONS ---
 
@@ -341,4 +344,53 @@ INMET_ESTACOES_SCHEMA: Schema = {
     "data_fundacao": pl.String,
     "periodo_inicio": pl.Date,  # first day the file covers, from its name
     "periodo_fim": pl.Date,  # last day, from its name; one file disagrees (EDA)
+}
+
+# --- ERA5 ---
+
+ERA5_KEYS: Schema = {
+    "valid_time": ERA5_TIME,
+    "latitude": pl.Float64,  # degrees north
+    "longitude": pl.Float64,  # degrees east
+}
+
+# 0.25° surface variables (nordeste and sul).
+ERA5_SURFACE_SCHEMA: Schema = {
+    **ERA5_KEYS,
+    "u100": pl.Float32,  # m/s, eastward, 100 m
+    "v100": pl.Float32,  # m/s, northward, 100 m
+    "u10": pl.Float32,  # m/s, 10 m
+    "v10": pl.Float32,  # m/s, 10 m
+    "i10fg": pl.Float32,  # m/s, instantaneous 10 m gust
+    "t2m": pl.Float32,  # K
+    "d2m": pl.Float32,  # K, dewpoint
+    "sp": pl.Float32,  # Pa, surface pressure
+    "msl": pl.Float32,  # Pa, mean sea level pressure
+    "blh": pl.Float32,  # m, boundary layer height
+    "cape": pl.Float32,  # J/kg
+    "tcc": pl.Float32,  # cloud cover, 0-1
+    "fsr": pl.Float32,  # m, surface roughness
+    # Accumulated over the hour ENDING at valid_time; sshf is positive downward.
+    "sshf": pl.Float32,  # J/m², a few NaN cells
+    "tp": pl.Float32,  # m, total precipitation
+    # "0001" final, "0005" preliminary (ERA5T); they can differ within one hour.
+    "expver_instant": pl.String,
+    "expver_accum": pl.String,
+    "expver_supplement": pl.String,  # null for months without a supplement file
+}
+
+ERA5_CONTEXTO_SCHEMA: Schema = {
+    **ERA5_KEYS,
+    "u100": pl.Float32,  # m/s
+    "v100": pl.Float32,  # m/s
+    "msl": pl.Float32,  # Pa
+    "expver_instant": pl.String,
+}
+
+ERA5_CONTEXTO_850_SCHEMA: Schema = {
+    **ERA5_KEYS,
+    "pressure_level": pl.Float64,  # hPa, always 850
+    "u": pl.Float32,  # m/s
+    "v": pl.Float32,  # m/s
+    "expver_instant": pl.String,
 }

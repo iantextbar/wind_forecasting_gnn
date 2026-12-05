@@ -124,3 +124,22 @@ In the file patterns below, `YYYY` is the year, `MM` the month and `DD` the day.
   - Station lines: altitude is `F` for 17 `S1xx` stations in 2016–2018 and `NULL` for `A772` in 2026. Latitudes without a leading zero occur (`,59944444`, `-,41444444`). `A239` has latitude `-2` (integer). `C891` (2020) is at latitude −84, in Antarctica.
   - One file's name disagrees with its data: `INMET_S_RS_B827_BAGE - CENTRO_01-08-2025_A_20-10-2025.CSV` holds rows from 2025-08-01 to 2025-12-31.
 - Not copied: an incomplete browser download (`Unconfirmed 178736.crdownload`, truncated zip) and three hand-made summaries in the source folder (`dicionario_inmet.csv`, `colunas_por_ano.csv`, `estacoes_inmet.csv`). The summaries are derived notes, not INMET files. Bronze should rebuild the station list from the CSV headers.
+
+### `era5/`: ERA5 hourly reanalysis
+- Origin: Copernicus Climate Data Store (<https://cds.climate.copernicus.eu>), datasets `reanalysis-era5-single-levels` and `reanalysis-era5-pressure-levels`, downloaded with `era5_download.py` (outside this repo, called by `baixar_era5.ps1`), which holds the exact requests.
+- **Download dates:** per file, in the preserved modification times (*inferred*: no download log exists).
+- Copied into `raw/` on 2026-12-03 unchanged. All 569 source files and copies had identical SHA-256 checksums. `SHA256SUMS` lists the current files (571 since the 2026-10 re-download).
+- Files: `<product>/era5_<product>_YYYY_MM.<nc|zip>`, monthly, 2015-01 → 2026-10 (142 per product), and the variable dictionary `dicionario_era5.csv` (hand-made, not a CDS file). A `.zip` holds two NetCDFs: instantaneous and accumulated variables.
+
+| Product | Format | Grid | Area [N, W, S, E] | Variables |
+|---|---|---|---|---|
+| `nordeste` | zip | 0.25° | [0, -46, -17, -33] | 15 surface variables |
+| `sul` | zip | 0.25° | [-25, -58, -35, -47] | same 15 |
+| `contexto` | nc | 0.5° | [5, -70, -45, 0] | `u100`, `v100`, `msl` |
+| `contexto_850` | nc | 0.5° | [5, -70, -45, 0] | `u`, `v` at 850 hPa |
+
+- Timestamps (`valid_time`) are UTC. Accumulated variables (`sshf`, `tp`) cover the hour **ending** at `valid_time`.
+- **Check of the copy (2026-12-03):** every file opens, every variable decompresses, every month has all its hours, and grids match the table.
+- **Re-download of 2026-10, `nordeste` and `sul` (2026-12-03):** the first files lacked `i10fg`. The monthly zips were replaced by new downloads of the same request (data arrays identical to the old ones; `i10fg` still absent). `i10fg` was requested on its own, in `<product>/era5_<product>_2026_10_i10fg.nc` (same hours and grid). Requests, UTC download times and checksums: `manifesto_redownload_2026_10.csv`. Script: `redownload_era5_2026_10.py` (outside this repo); its comment attributes the missing variable to the CDS NetCDF converter on months mixing ERA5 and ERA5T (*not verified here*).
+- **Preliminary data:** 2026-10 is ERA5T (`expver` 0005), except that `i10fg`'s file and the accumulated variables carry 0001 for the first 7 hours. ERA5T may later be revised.
+- **Gaps:** `sshf` has a few NaN cells in `nordeste` and `sul` 2017-02, 2020-02 and 2021-01.

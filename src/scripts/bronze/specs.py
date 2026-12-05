@@ -21,8 +21,11 @@ from dataclasses import dataclass
 import polars as pl
 
 from scripts.bronze.casting import TextEncoding
+from scripts.bronze.raw_formats import era5
 from scripts.bronze.readers import (
     ArcGisQueryReader,
+    Era5Grid,
+    Era5Reader,
     InmetObservationReader,
     InmetStationReader,
     ParquetReader,
@@ -36,6 +39,9 @@ from scripts.bronze.schemas import (
     COFF_INTRA_SEMIHORA_SCHEMA,
     COFF_USINA_CONJUNTO_SCHEMA,
     DISPONIBILIDADE_USINA_SCHEMA,
+    ERA5_CONTEXTO_850_SCHEMA,
+    ERA5_CONTEXTO_SCHEMA,
+    ERA5_SURFACE_SCHEMA,
     FATOR_CAPACIDADE_SCHEMA,
     GERACAO_USINA_HORARIA_SCHEMA,
     INMET_ESTACOES_SCHEMA,
@@ -352,6 +358,62 @@ INMET_ESTACOES = SourceSpec(
     time_column="periodo_inicio",
 )
 
+
+# ERA5: one source per downloaded box (their months overlap in time, so they can't
+# share a source). Areas and steps are those of the CDS requests.
+def _era5_spec(
+    product: str,
+    extension: str,
+    schema: Mapping[str, pl.DataType],
+    reader: Era5Reader,
+) -> SourceSpec:
+    keys = ("valid_time", "latitude", "longitude")
+    suffix = reader.supplement_suffix
+    return SourceSpec(
+        name=f"era5_{product}",
+        raw_folder=f"era5/{product}",
+        patterns=(f"era5_{product}_????_??.{extension}",),
+        companions=(f"era5_{product}_????_??{suffix}",) if suffix else (),
+        reader=reader,
+        schema=schema,
+        sort_keys=keys,
+        unique_keys=keys,
+        time_column="valid_time",
+    )
+
+
+ERA5_SURFACE_MEMBERS = (era5.INSTANT, era5.ACCUM)
+# 10 m gust, requested on its own for 2026-10 (raw/SOURCES.md).
+ERA5_GUST_SUFFIX = "_i10fg.nc"
+ERA5_CONTEXT_GRID = Era5Grid(north=5, west=-70, south=-45, east=0, step=0.5)
+
+ERA5_NORDESTE = _era5_spec(
+    "nordeste",
+    "zip",
+    ERA5_SURFACE_SCHEMA,
+    Era5Reader(
+        grid=Era5Grid(north=0, west=-46, south=-17, east=-33, step=0.25),
+        members=ERA5_SURFACE_MEMBERS,
+        supplement_suffix=ERA5_GUST_SUFFIX,
+    ),
+)
+ERA5_SUL = _era5_spec(
+    "sul",
+    "zip",
+    ERA5_SURFACE_SCHEMA,
+    Era5Reader(
+        grid=Era5Grid(north=-25, west=-58, south=-35, east=-47, step=0.25),
+        members=ERA5_SURFACE_MEMBERS,
+        supplement_suffix=ERA5_GUST_SUFFIX,
+    ),
+)
+ERA5_CONTEXTO = _era5_spec(
+    "contexto", "nc", ERA5_CONTEXTO_SCHEMA, Era5Reader(grid=ERA5_CONTEXT_GRID)
+)
+ERA5_CONTEXTO_850 = _era5_spec(
+    "contexto_850", "nc", ERA5_CONTEXTO_850_SCHEMA, Era5Reader(grid=ERA5_CONTEXT_GRID)
+)
+
 SOURCES: dict[str, SourceSpec] = {
     spec.name: spec
     for spec in (
@@ -370,5 +432,9 @@ SOURCES: dict[str, SourceSpec] = {
         SIGEL_PARQUES,
         INMET_HORARIO,
         INMET_ESTACOES,
+        ERA5_NORDESTE,
+        ERA5_SUL,
+        ERA5_CONTEXTO,
+        ERA5_CONTEXTO_850,
     )
 }

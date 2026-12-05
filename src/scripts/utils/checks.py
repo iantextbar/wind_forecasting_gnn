@@ -42,6 +42,21 @@ def count_duplicate_key_rows(frame: pl.DataFrame, keys: Sequence[str]) -> int:
     return frame.height - frame.select(keys).n_unique()
 
 
+def count_adjacent_duplicate_key_rows(frame: pl.DataFrame, keys: Sequence[str]) -> int:
+    """``count_duplicate_key_rows`` for a frame already sorted by exactly ``keys``.
+
+    Rows with equal keys are then neighbours, so each row is compared with the one
+    before it. This needs no hash table of the keys, which on a gridded month of
+    ten million rows costs about 1 GB.
+    """
+    if frame.height < 2:
+        return 0
+    same = pl.all_horizontal(
+        pl.col(key).eq_missing(pl.col(key).shift()) for key in keys
+    )
+    return int(frame.select(same.slice(1).sum()).item())
+
+
 @dataclass(frozen=True)
 class TimeRange:
     """Closed interval [start, end] of a partition's time column."""

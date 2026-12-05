@@ -33,6 +33,7 @@ from scripts.utils.checks import (
     OverlapError,
     TimeRange,
     check_columns,
+    count_adjacent_duplicate_key_rows,
     count_duplicate_key_rows,
     find_overlaps,
 )
@@ -66,6 +67,7 @@ class FileReport:
     duplicate_key_rows: int
     time_range: TimeRange | None
     time_nulls: int
+    side_files: dict[str, dict[str, str]]
 
 
 @dataclass(frozen=True)
@@ -147,7 +149,9 @@ def build_bronze(
     """
     raw_files = find_raw_files(spec, paths.raw)
     logger.info("%s: hashing %d raw file(s)", spec.name, len(raw_files))
-    hashes = {path.name: sha256_file(path) for path in raw_files}
+    side_files = {path: spec.reader.side_files(path) for path in raw_files}
+    inputs = [*raw_files, *(side for sides in side_files.values() for side in sides)]
+    hashes = {path.name: sha256_file(path) for path in inputs}
     fingerprint = _fingerprint(spec, hashes)
     output_dir = paths.bronze / spec.name
 
@@ -170,7 +174,13 @@ def build_bronze(
     try:
         reports = [
             _ingest_file(
-                spec, path, hashes[path.name], staging, position, len(raw_files)
+                spec,
+                path,
+                hashes,
+                side_files[path],
+                staging,
+                position,
+                len(raw_files),
             )
             for position, path in enumerate(raw_files, start=1)
         ]
@@ -242,7 +252,13 @@ def build_all(
 
 
 def _ingest_file(
-    spec: SourceSpec, path: Path, sha256: str, staging: Path, position: int, total: int
+    spec: SourceSpec,
+    path: Path,
+    hashes: Mapping[str, str],
+    side_files: tuple[Path, ...],
+    staging: Path,
+    position: int,
+    total: int,
 ) -> FileReport:
     context = f"{spec.name}/{path.name}"
     try:
@@ -251,7 +267,7 @@ def _ingest_file(
         raise BronzeBuildError(f"{context}: {error}") from error
 
     time_range, time_nulls = _time_summary(frame, spec.time_column)
-    duplicates = count_duplicate_key_rows(frame, spec.unique_keys)
+    duplicates = _part_duplicate_key_rows(spec, frame)
 
     part_path = staging / f"{path.stem}.parquet"
     frame.write_parquet(part_path, compression=PARQUET_COMPRESSION)
@@ -268,11 +284,10 @@ def _ingest_file(
         null_tokens,
     )
 
-    modified = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
     return FileReport(
         raw_file=path.name,
-        sha256=sha256,
-        raw_modified_utc=modified.isoformat(timespec="seconds"),
+        sha256=hashes[path.name],
+        raw_modified_utc=_modified_utc(path),
         rows=frame.height,
         # Chunks of one file normally cast alike; differing casts are all listed.
         casts={name: " | ".join(sorted(casts[name])) for name in sorted(casts)},
@@ -280,7 +295,27 @@ def _ingest_file(
         duplicate_key_rows=duplicates,
         time_range=time_range,
         time_nulls=time_nulls,
+        side_files={
+            side.name: {
+                "sha256": hashes[side.name],
+                "raw_modified_utc": _modified_utc(side),
+            }
+            for side in side_files
+        },
     )
+
+
+def _part_duplicate_key_rows(spec: SourceSpec, frame: pl.DataFrame) -> int:
+    """Duplicate-key rows of one part, which is sorted by the spec's sort keys."""
+    keys = spec.unique_keys
+    if set(spec.sort_keys[: len(keys)]) == set(keys):
+        return count_adjacent_duplicate_key_rows(frame, keys)
+    return count_duplicate_key_rows(frame, keys)
+
+
+def _modified_utc(path: Path) -> str:
+    modified = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+    return modified.isoformat(timespec="seconds")
 
 
 def _cast_and_sort(
@@ -468,6 +503,7 @@ def _part_metadata(index: int, report: FileReport) -> dict:
         "time_start": time_range.start.isoformat() if time_range else None,
         "time_end": time_range.end.isoformat() if time_range else None,
         "time_nulls": report.time_nulls,
+        "side_files": report.side_files,
     }
 
 
