@@ -7,8 +7,12 @@ from scripts.eda.structure import (
     autocorrelation,
     bearing_deg,
     circular_mean_deg,
+    held_out_best,
     lagged_correlations,
     moving_average,
+    pair_sectors,
+    peak_lag,
+    predictor_gain,
 )
 
 
@@ -84,3 +88,72 @@ def test_moving_average_ignores_missing_values_and_needs_enough_of_them():
     assert np.isnan(avg[0])
     assert avg[1:4].tolist() == [2.0, 4.0, 4.0]
     assert np.isnan(avg[4])
+
+
+def test_predictor_gain_matches_least_squares():
+    rng = np.random.default_rng(0)
+    t, h = 5000, 3
+    x = rng.standard_normal((t, 2))
+    x[h:, 1] += 0.8 * x[:-h, 0]  # node 0 leads node 1 by h steps
+    corr = lagged_correlations(x, h)
+
+    gain = predictor_gain(np.diag(corr[2 * h]), corr[2 * h], corr[h])
+
+    y, own, other = x[h:, 1], x[:-h, 1], x[:-h, 0]
+
+    def r2(*cols: np.ndarray) -> float:
+        design = np.column_stack([np.ones_like(y), *cols])
+        resid = y - design @ np.linalg.lstsq(design, y, rcond=None)[0]
+        return 1 - resid.var() / y.var()
+
+    assert gain[0, 1] == pytest.approx(r2(own, other) - r2(own), abs=1e-3)
+    assert gain[0, 1] > 0.3
+    assert abs(gain[1, 0]) < 0.01
+    assert np.isnan(gain[0, 0])
+
+
+def test_held_out_best_chooses_on_one_matrix_and_scores_on_the_other():
+    select = np.array([[np.nan, 0.9, 0.1], [0.2, np.nan, 0.5], [0.3, 0.1, np.nan]])
+    evaluate = np.array([[np.nan, 0.4, 0.0], [0.1, np.nan, 0.6], [0.0, 0.2, np.nan]])
+    allowed = np.array(
+        [[False, True, True], [True, False, True], [False, False, False]]
+    )
+
+    index, value = held_out_best(select, evaluate, allowed)
+
+    assert index.tolist() == [1, 0, 1]
+    assert value.tolist() == [0.1, 0.4, 0.6]
+
+
+def test_held_out_best_reports_columns_without_candidates():
+    index, value = held_out_best(
+        np.ones((2, 2)), np.ones((2, 2)), np.zeros((2, 2), bool)
+    )
+
+    assert index.tolist() == [-1, -1]
+    assert np.isnan(value).all()
+
+
+def test_pair_sectors_follow_the_wind():
+    # East wind everywhere: air passes B (east), then A, then C (west).
+    lat = np.array([0.0, 0.0, 0.0])
+    lon = np.array([0.0, 1.0, -1.0])
+    wind_from = np.array([90.0, 90.0, np.nan])
+
+    upstream, downstream = pair_sectors(lat, lon, wind_from, half_angle_deg=45.0)
+
+    assert np.argwhere(upstream).tolist() == [[1, 0]]  # B is upstream of A
+    assert np.argwhere(downstream).tolist() == [[0, 1], [2, 0], [2, 1]]
+
+
+def test_peak_lag_finds_the_leading_node():
+    rng = np.random.default_rng(0)
+    driver = rng.standard_normal(500)
+    x = np.column_stack([driver, np.roll(driver, 3)])  # node 1 follows node 0 by 3 h
+    x[:3, 1] = np.nan
+
+    lag, value = peak_lag(lagged_correlations(x, 5), 5)
+
+    assert lag[0, 1] == 3
+    assert lag[1, 0] == -3
+    assert value[0, 1] == pytest.approx(1.0)

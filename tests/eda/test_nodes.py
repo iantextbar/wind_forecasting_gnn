@@ -1,13 +1,17 @@
 from datetime import datetime, timedelta
 
 import polars as pl
+import pytest
 
 from scripts.eda.nodes import (
     explain_gaps,
+    group_composition,
     hourly_node_output,
     long_gaps,
     membership,
     stable_groups,
+    turbine_centres,
+    weighted_centre,
 )
 
 HOUR = timedelta(hours=1)
@@ -113,3 +117,77 @@ def test_hourly_node_output_sums_plants_and_averages_half_hours():
     assert hourly["node"].to_list() == ["A", "X"]
     assert hourly["detail_mw"].to_list() == [50.0, 5.0]
     assert hourly["half_hours"].to_list() == [2, 1]
+
+
+def test_alias_puts_a_node_spelled_two_ways_in_one_group():
+    # The target calls the node "T"; the plant detail calls it "CJU_T", and its
+    # plants later move to "B".
+    detail = _detail([("P1", "CJU_T", 0, 1.0), ("P1", "B", 10, 1.0)])
+
+    groups = stable_groups(
+        membership(detail), extra_nodes=["T"], aliases={"CJU_T": "T"}
+    )
+
+    assert dict(groups.iter_rows()) == {"B": "B", "T": "B"}
+
+
+def test_group_composition_counts_current_nodes_and_plants_that_joined():
+    # A splits into B (P1) and C (P2); P3 is commissioned later under C.
+    pairs = membership(
+        _detail(
+            [
+                ("P1", "A", 0, 1.0),
+                ("P2", "A", 0, 1.0),
+                ("P1", "B", 10, 1.0),
+                ("P2", "C", 10, 1.0),
+                ("P3", "C", 12, 1.0),
+            ]
+        )
+    )
+    groups = stable_groups(pairs)
+
+    early = group_composition(pairs, groups, at=T0)
+    late = group_composition(pairs, groups, at=T0 + 5 * HOUR)  # step 10
+
+    assert early.row(0, named=True) == {
+        "stable_group": "A",
+        "plants": 3,
+        "node_ids": 3,
+        "nodes_at": 1,
+        "plants_joined": 1,
+    }
+    assert late["nodes_at"].item() == 2
+
+
+def test_weighted_centre_leans_towards_the_heavier_point():
+    frame = pl.DataFrame(
+        {"g": ["a", "a"], "w": [3.0, 1.0], "lat": [0.0, 4.0], "lon": [10.0, 14.0]}
+    )
+
+    centre = weighted_centre(frame, "g", "w", "lat", "lon")
+
+    assert centre.row(0) == ("a", 1.0, 11.0)
+
+
+def test_turbine_centres_keep_operating_turbines_and_measure_spread():
+    # Two operating 2 MW turbines 0.2° of latitude apart (about 22 km), one more
+    # under construction far away; CEGs spelled the ONS and the SIGEL way.
+    turbines = pl.DataFrame(
+        {
+            "CEG": ["EOLCVRN000001-0-01", "EOLCVRN000001-0-01", "EOLCVRN000001-0-01"],
+            "OPERACAO": ["Sim", "Operação", "Construção"],
+            "POT_MW": [2.0, 2.0, 2.0],
+            "geometry_y": [-5.0, -5.2, -9.0],
+            "geometry_x": [-36.0, -36.0, -36.0],
+        }
+    )
+    plant_groups = pl.DataFrame(
+        {"ceg_key": ["EOLCVRN000001001"], "stable_group": ["G"]}
+    )
+
+    centres = turbine_centres(turbines, plant_groups)
+
+    row = centres.row(0, named=True)
+    assert row["turbines"] == 2
+    assert row["latitude"] == pytest.approx(-5.1)
+    assert row["radius_km"] == pytest.approx(11.1, abs=0.1)

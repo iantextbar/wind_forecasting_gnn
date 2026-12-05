@@ -132,3 +132,111 @@ def moving_average(x: np.ndarray, window: int, min_count: int) -> np.ndarray:
 
     with np.errstate(invalid="ignore", divide="ignore"):
         return np.where(n >= min_count, total / n, np.nan)
+
+
+def predictor_gain(
+    r_own: np.ndarray, r_cross: np.ndarray, r_sync: np.ndarray
+) -> np.ndarray:
+    """Explained variance gained by adding node i's value at t to node j's own.
+
+    The target is ``x_j(t + h)``; the predictors are ``x_j(t)`` alone, or with
+    ``x_i(t)`` (least squares, standardized). Built from correlations, so it needs
+    no refit per pair.
+
+    Args:
+        r_own: ``[N]``, corr(x_j(t), x_j(t + h)).
+        r_cross: ``[N, N]``, entry ``[i, j]`` = corr(x_i(t), x_j(t + h)).
+        r_sync: ``[N, N]``, entry ``[i, j]`` = corr(x_i(t), x_j(t)).
+
+    Returns:
+        ``[N, N]`` gain in R² (entry ``[i, j]``), NaN on the diagonal. Correlations
+        estimated over different hours (masked values) make it approximate: it can
+        be slightly negative.
+    """
+    own = r_own[None, :]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        r2 = (own**2 + r_cross**2 - 2 * own * r_cross * r_sync) / (1 - r_sync**2)
+    gain = r2 - own**2
+    np.fill_diagonal(gain, np.nan)
+
+    return gain
+
+
+def held_out_best(
+    select: np.ndarray, evaluate: np.ndarray, allowed: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """For each column j, the row i with the largest ``select[i, j]``, scored on
+    ``evaluate[i, j]``.
+
+    Choosing on one period and scoring on another removes the optimism of picking
+    the best of many candidates. Only rows with ``allowed[i, j]`` compete.
+
+    Returns:
+        ``(index, value)``, each ``[N]``: the chosen row (-1 if none is allowed)
+        and its ``evaluate`` value (NaN if none).
+    """
+    masked = np.where(allowed & ~np.isnan(select), select, -np.inf)
+    index = np.argmax(masked, axis=0)
+    found = np.isfinite(masked[index, np.arange(masked.shape[1])])
+    value = np.where(found, evaluate[index, np.arange(evaluate.shape[1])], np.nan)
+
+    return np.where(found, index, -1), value
+
+
+def pair_sectors(
+    lat: np.ndarray, lon: np.ndarray, wind_from_deg: np.ndarray, half_angle_deg: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Which nodes lie upwind and downwind of each node.
+
+    Node i is **upstream** of j when the bearing from i to j is within
+    ``half_angle_deg`` of where j's prevailing wind blows to (air passes i, then j);
+    **downstream** when it is within ``half_angle_deg`` of where the wind comes
+    from. Inputs are ``[N]`` (degrees; NaN direction: neither).
+
+    Returns:
+        ``(upstream, downstream)``, boolean ``[N, N]`` with entry ``[i, j]``.
+    """
+    n = len(lat)
+    i, j = (a.ravel() for a in np.meshgrid(np.arange(n), np.arange(n), indexing="ij"))
+    frame = pl.DataFrame(
+        {
+            "lat_i": lat[i],
+            "lon_i": lon[i],
+            "lat_j": lat[j],
+            "lon_j": lon[j],
+            "from_j": wind_from_deg[j],
+        },
+        nan_to_null=True,
+    )
+    bearing = bearing_deg(
+        pl.col("lat_i"), pl.col("lon_i"), pl.col("lat_j"), pl.col("lon_j")
+    )
+    angles = frame.select(
+        angle_difference_deg(bearing, (pl.col("from_j") + 180) % 360).alias("to"),
+        angle_difference_deg(bearing, pl.col("from_j")).alias("from"),
+    )
+    off_diagonal = i != j
+
+    def within(col: str) -> np.ndarray:
+        inside = angles[col].fill_null(np.inf).to_numpy() < half_angle_deg
+        return (inside & off_diagonal).reshape(n, n)
+
+    return within("to"), within("from")
+
+
+def peak_lag(corr: np.ndarray, max_lag: int) -> tuple[np.ndarray, np.ndarray]:
+    """Lag of the highest correlation for every pair, and that correlation.
+
+    Args:
+        corr: ``[2·max_lag + 1, N, N]`` from :func:`lagged_correlations`.
+        max_lag: the same ``max_lag``.
+
+    Returns:
+        ``(lag, value)``, each ``[N, N]``; a positive lag at ``[i, j]`` means i
+        leads j. Pairs with no correlation at any lag get lag 0 and NaN.
+    """
+    filled = np.nan_to_num(corr, nan=-np.inf)
+    index = np.argmax(filled, axis=0)
+    value = np.take_along_axis(corr, index[None], axis=0)[0]
+
+    return np.where(np.isnan(value), 0, index - max_lag), value

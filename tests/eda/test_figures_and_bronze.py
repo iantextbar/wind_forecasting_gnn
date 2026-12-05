@@ -77,3 +77,16 @@ def test_part_metadata_reads_per_part_counts_and_times(tmp_path):
 
     assert parts["duplicate_key_rows"].to_list() == [1]
     assert parts["time_start"][0] == datetime(2021, 10, 1)
+
+
+def test_part_metadata_reads_utc_times(tmp_path):
+    folder = tmp_path / "bronze" / "utc"
+    folder.mkdir(parents=True)
+    part = {"part": "p", "rows": 1, "time_start": "2021-10-01T00:00:00+00:00"}
+    part["time_end"] = "2021-10-01T23:00:00+00:00"
+    (folder / BRONZE_META_FILE).write_text(json.dumps({"parts": [part]}))
+
+    row = part_metadata(DataPaths(tmp_path), "utc").row(0, named=True)
+
+    assert row["time_start"] == datetime(2021, 10, 1)
+    assert row["time_end"] == datetime(2021, 10, 1, 23)

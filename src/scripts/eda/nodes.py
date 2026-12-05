@@ -10,10 +10,13 @@ use.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 
 import polars as pl
+
+from scripts.eda.stations import haversine_km
+from scripts.utils.identifiers import normalize_ceg
 
 PLANT = "id_ons"
 CONJUNTO = "id_ons_conjuntousina"
@@ -21,6 +24,16 @@ TIME = "din_instante"
 GENERATION = "val_geracaoverificada"
 CAPACITY = "val_capacidadeinstalada"
 NODE = "node"
+GROUP = "stable_group"
+
+# One ONS node spelled two ways: the plant-detail table and the registry write
+# ``CJU_BA4ECLA``, the target ``BA4ECLA`` (``02`` §1). Keys are plant-detail ids,
+# values the target's. Explicit, not fuzzy: a near match can be a different node.
+NODE_ALIASES: dict[str, str] = {"CJU_BA4ECLA": "BA4ECLA"}
+
+# SIGEL codes a turbine's status inconsistently (``Sim`` and ``Operação`` both mean
+# operating; ``1`` and null are ambiguous), and one CEG can mix statuses.
+SIGEL_OPERATING: tuple[str, ...] = ("Sim", "Operação")
 
 
 def membership(detail: pl.LazyFrame) -> pl.DataFrame:
@@ -46,7 +59,11 @@ def node_of(plant: pl.Expr, conjunto: pl.Expr) -> pl.Expr:
     return pl.coalesce(conjunto, plant)
 
 
-def stable_groups(pairs: pl.DataFrame, extra_nodes: Iterable[str] = ()) -> pl.DataFrame:
+def stable_groups(
+    pairs: pl.DataFrame,
+    extra_nodes: Iterable[str] = (),
+    aliases: Mapping[str, str] | None = None,
+) -> pl.DataFrame:
     """Connected components of the plant–node membership graph over all time.
 
     Two ONS nodes fall in one group when some plant belonged to both at different
@@ -57,6 +74,8 @@ def stable_groups(pairs: pl.DataFrame, extra_nodes: Iterable[str] = ()) -> pl.Da
         pairs: rows of :func:`membership` (columns ``id_ons``,
             ``id_ons_conjuntousina``).
         extra_nodes: ONS node ids with no plant detail; each becomes its own group.
+        aliases: plant-detail node id → target node id (e.g. :data:`NODE_ALIASES`),
+            applied before grouping so a node spelled two ways is one node.
 
     Returns:
         Columns ``node`` (ONS node id) and ``stable_group`` (the smallest node id
@@ -78,9 +97,11 @@ def stable_groups(pairs: pl.DataFrame, extra_nodes: Iterable[str] = ()) -> pl.Da
 
     # Plants are joined to their node; plant ids are prefixed so they never collide
     # with a node id (a standalone plant's node id *is* its plant id).
-    nodes = set(extra_nodes)
+    aliases = aliases or {}
+    nodes = {aliases.get(n, n) for n in extra_nodes}
     for plant, conjunto in pairs.select(PLANT, CONJUNTO).iter_rows():
         node = conjunto if conjunto is not None else plant
+        node = aliases.get(node, node)
         nodes.add(node)
         union(f"plant:{plant}", node)
 
@@ -177,3 +198,120 @@ def month_starts(start: datetime, end: datetime) -> list[datetime]:
     """First instant of each month from ``start``'s month to ``end``'s."""
     months = pl.datetime_range(start, end, interval="1mo", eager=True)
     return [m.replace(day=1) for m in months.dt.truncate("1mo")]
+
+
+def published_nodes(
+    pairs: pl.DataFrame, aliases: Mapping[str, str] | None = None
+) -> pl.DataFrame:
+    """Rows of :func:`membership` with ``node``: the ONS node, after ``aliases``."""
+    node = node_of(pl.col(PLANT), pl.col(CONJUNTO))
+    if aliases:
+        node = node.replace(dict(aliases))
+
+    return pairs.with_columns(node.alias(NODE))
+
+
+def group_composition(
+    pairs: pl.DataFrame,
+    groups: pl.DataFrame,
+    at: datetime,
+    aliases: Mapping[str, str] | None = None,
+) -> pl.DataFrame:
+    """How each stable group is made up: plants, ONS nodes, and plants that joined.
+
+    Args:
+        pairs: rows of :func:`membership`.
+        groups: output of :func:`stable_groups` (same ``aliases``).
+        at: instant at which to count the ONS nodes holding the group's plants.
+        aliases: as in :func:`stable_groups`.
+
+    Returns:
+        One row per group with plant detail: ``plants``, ``node_ids`` (ONS node ids
+        its plants were ever published under), ``nodes_at`` (ONS nodes holding its
+        plants at ``at``; 0 if none was published then) and ``plants_joined``
+        (plants first published after the group's first plant, i.e. added later).
+    """
+    published = published_nodes(pairs, aliases).join(groups, on=NODE)
+    plant_first = published.group_by(GROUP, PLANT).agg(pl.col("first").min())
+    joined = plant_first.group_by(GROUP).agg(
+        pl.len().alias("plants"),
+        (pl.col("first") > pl.col("first").min()).sum().alias("plants_joined"),
+    )
+    spans_at = (pl.col("first") <= at) & (pl.col("last") >= at)
+
+    return (
+        published.group_by(GROUP)
+        .agg(
+            pl.col(NODE).n_unique().alias("node_ids"),
+            pl.col(NODE).filter(spans_at).n_unique().alias("nodes_at"),
+        )
+        .join(joined, on=GROUP)
+        .select(GROUP, "plants", "node_ids", "nodes_at", "plants_joined")
+        .sort(GROUP)
+    )
+
+
+def weighted_centre(
+    frame: pl.DataFrame, by: str | Sequence[str], weight: str, lat: str, lon: str
+) -> pl.DataFrame:
+    """Weight-averaged position per group (decimal degrees: ``latitude``,
+    ``longitude``).
+
+    Averaging degrees is accurate over the tens of km a node spans; it would not be
+    across the antimeridian, which Brazil does not reach.
+    """
+    w = pl.col(weight)
+
+    return frame.group_by(by).agg(
+        ((pl.col(lat) * w).sum() / w.sum()).alias("latitude"),
+        ((pl.col(lon) * w).sum() / w.sum()).alias("longitude"),
+    )
+
+
+def turbine_centres(
+    turbines: pl.DataFrame,
+    plant_groups: pl.DataFrame,
+    statuses: Sequence[str] = SIGEL_OPERATING,
+) -> pl.DataFrame:
+    """Capacity-weighted turbine centre of each group and how far its turbines spread.
+
+    SIGEL is a current snapshot, so this is today's layout: it ignores when each
+    turbine was commissioned.
+
+    Args:
+        turbines: SIGEL turbines (``sigel_aerogeradores``): ``CEG``, ``OPERACAO``,
+            ``POT_MW`` (rated power, MW), ``geometry_y`` / ``geometry_x`` (latitude
+            / longitude, degrees).
+        plant_groups: ``ceg_key`` (:func:`normalize_ceg`) and ``stable_group``.
+        statuses: ``OPERACAO`` values that count as operating.
+
+    Returns:
+        Per group: ``latitude``, ``longitude`` (degrees), ``turbines``, ``mw``,
+        ``radius_km`` (farthest turbine from the centre) and ``r90_km`` (90th
+        percentile of the distances).
+    """
+    located = (
+        turbines.filter(pl.col("OPERACAO").is_in(list(statuses)))
+        .with_columns(normalize_ceg(pl.col("CEG")).alias("ceg_key"))
+        .join(plant_groups.unique("ceg_key"), on="ceg_key")
+    )
+    centres = weighted_centre(located, GROUP, "POT_MW", "geometry_y", "geometry_x")
+    distance = haversine_km(
+        pl.col("geometry_y"),
+        pl.col("geometry_x"),
+        pl.col("latitude"),
+        pl.col("longitude"),
+    )
+
+    return (
+        located.join(centres, on=GROUP)
+        .with_columns(distance.alias("km"))
+        .group_by(GROUP, "latitude", "longitude")
+        .agg(
+            pl.len().alias("turbines"),
+            pl.col("POT_MW").sum().alias("mw"),
+            pl.col("km").max().alias("radius_km"),
+            pl.col("km").quantile(0.9).alias("r90_km"),
+        )
+        .sort(GROUP)
+    )

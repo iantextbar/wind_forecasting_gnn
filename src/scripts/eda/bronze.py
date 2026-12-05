@@ -41,6 +41,7 @@ def part_metadata(paths: DataPaths, source: str) -> pl.DataFrame:
 
     Bronze already counted these while building (D-028), so reading them here
     avoids grouping a whole large source by key, which does not fit in memory.
+    Times are naive: ONS and INMET as stored, UTC sources (ERA5) in UTC.
     """
     meta = json.loads((paths.bronze / source / BRONZE_META_FILE).read_text())
     rows = [
@@ -54,6 +55,11 @@ def part_metadata(paths: DataPaths, source: str) -> pl.DataFrame:
         for p in meta["parts"]
     ]
 
+    # Without removing the UTC offset, Polars silently parses such columns to null.
+    # Strict parsing: any other unexpected spelling raises.
     return pl.DataFrame(rows).with_columns(
-        pl.col("time_start", "time_end").str.to_datetime(strict=False)
+        pl.col("time_start", "time_end")
+        .cast(pl.String)
+        .str.strip_suffix("+00:00")
+        .str.to_datetime()
     )
