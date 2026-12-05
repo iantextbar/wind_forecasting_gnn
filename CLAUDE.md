@@ -7,7 +7,7 @@ Forecast **hourly wind-power output per node** in the Brazilian grid with a spat
 
 - **Nodes:** wind plants or plant clusters ("conjuntos"), identified by ONS `id_ons`.
 - **Target:** capacity factor = generation / installed capacity, using installed capacity at that time (it changes as turbines are added).
-- **Output:** forecasts for t+1 … t+h for every node. The horizon h is undecided, so keep it configurable.
+- **Output:** forecasts for t+1 … t+h for every node. Main horizon band 4–8 h, results reported for 1–12 h (D-022); keep h configurable.
 - **Edge construction must be swappable**: comparing edge sources is the paper's main experiment.
 - **No leakage:** every input must be available at the forecast origin t. Observed weather after t is never an input.
 - **Curtailment** (output limited by the grid operator) is not weather-driven and must be handled explicitly, never silently left in the target.
@@ -20,7 +20,7 @@ All data lives under `src/data/` (gitignored; the root is configurable, see `scr
 ### Core datasets
 | Local folder (dataset slug) | Key fields | Resolution / period | Notes |
 |---|---|---|---|
-| `fator_capacidade_geracao_eolica_solar` (`fator-capacidade-2`) | `id_ons`, `nom_usina_conjunto`, `nom_tipousina` (filter to `"Eólica"`; also contains `"Solar"`), `din_instante`, `val_geracaoverificada` (MWmed), `val_capacidadeinstalada`, `val_latitudesecoletora` / `val_longitudesecoletora` | Hourly, 2009→ | Main target dataset. Only source of node coordinates; use collector, not connection-point, coordinates. Two file schemes: yearly `FATOR_CAPACIDADE_YYYY` (2009–2021) and monthly `FATOR_CAPACIDADE-2_YYYY_MM` (2022→). **Numeric `val_*` columns are decimal strings** (e.g. `"0E-8"`): cast explicitly in bronze. |
+| `fator_capacidade_geracao_eolica_solar` (`fator-capacidade-2`) | `id_ons`, `nom_usina_conjunto`, `nom_tipousina` (filter to `"Eólica"`; also contains `"Solar"`), `din_instante`, `val_geracaoverificada` (MWmed), `val_capacidadeinstalada`, `val_latitudesecoletora` / `val_longitudesecoletora` | Hourly, 2009→ | Main target dataset. Node position is the capacity-weighted turbine centre (SIGEL, D-007); the fallback is these collector, not connection-point, coordinates. Two file schemes: yearly `FATOR_CAPACIDADE_YYYY` (2009–2021) and monthly `FATOR_CAPACIDADE-2_YYYY_MM` (2022→). **Numeric `val_*` columns are decimal strings** (e.g. `"0E-8"`): cast explicitly in bronze. |
 | `constrained_off_eolica_detalhamento_usina` (`restricao_coff_eolica_detail`) | `id_ons`, `id_ons_conjuntousina`, `din_instante`, `val_ventoverificado` (m/s), `flg_dadoventoinvalido`, `val_geracaoverificada`, `val_geracaoreferenciafinal`, `flg_geracaorestrita` | Semi-hourly, Oct 2021→ | Per-plant generation and measured wind **speed (no direction)**. JSON data dictionary is outdated; trust the file schema. |
 | `constrained_off_eolica_usina_conjunto` (`restricao_coff_eolica_usi`) | `val_geracao`, `val_geracaoreferencia`, `val_disponibilidade`, `cod_razaorestricao` / `dsc_restricao` (curtailment reason) | Semi-hourly, Oct 2021→ | Curtailment information. |
 
@@ -33,8 +33,8 @@ All data lives under `src/data/` (gitignored; the root is configurable, see `scr
 - `aneel_sigel_eolicas/<UTC stamp>/` (not ONS): ANEEL SIGEL snapshot of turbines (rated power, hub height, rotor diameter, location), farms by licensing phase (incl. start of operation), and per-farm wake-interference regions with prevailing wind direction. Current state only, so time-varying use must respect commissioning dates. Links to ONS nodes via `CEG` → `cadastro_relacionamento_usina_conjunto`. Bronze: `sigel_aerogeradores`, `sigel_parques`, `sigel_regiao_interferencia`.
 
 ### Weather
-- **ERA5:** hourly, 0.25°, includes 100 m u/v wind.
-- **INMET stations:** hourly, 10 m wind speed and direction. Missing values coded 9999/Null; timestamps in UTC. Interpolate **u/v components, never angles**.
+- **ERA5:** hourly, 0.25°, includes 100 m u/v wind. ERA5 at t is treated as available at t (a stated hindcast assumption), with a lagged sensitivity run (D-023). The 0.5° context grids (`contexto`, `contexto_850`) cover the Atlantic upwind of the northeast and feed the weather-node variant (D-019).
+- **INMET stations:** hourly, 10 m wind speed and direction. Missing values coded 9999/Null; timestamps in UTC. Interpolate **u/v components, never angles**. Used only for checks (D-019, D-033).
 
 Check every source's timezone convention before joining. ONS `din_instante` is timezone-naive: it is Brasília legal time (`America/Sao_Paulo`, daylight saving until 2019) and labels the **start** of its interval, so a value labelled t is only available at t + step (D-030, `src/notebooks/01_time_conventions.ipynb`).
 
