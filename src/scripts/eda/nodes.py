@@ -10,12 +10,21 @@ use.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 
 import polars as pl
 
-from scripts.eda.stations import haversine_km
+from scripts.silver.config import SilverConfig
+
+# Re-exported: the notebooks and tests use them from here.
+from scripts.silver.nodes import (  # noqa: F401
+    membership,
+    node_of,
+    stable_groups,
+)
+from scripts.silver.nodes import turbine_centres as group_turbine_centres
+from scripts.utils.geo import weighted_centre  # noqa: F401
 from scripts.utils.identifiers import normalize_ceg
 
 PLANT = "id_ons"
@@ -26,99 +35,9 @@ CAPACITY = "val_capacidadeinstalada"
 NODE = "node"
 GROUP = "stable_group"
 
-# One ONS node spelled two ways: the plant-detail table and the registry write
-# ``CJU_BA4ECLA``, the target ``BA4ECLA`` (``02`` §1). Keys are plant-detail ids,
-# values the target's. Explicit, not fuzzy: a near match can be a different node.
-NODE_ALIASES: dict[str, str] = {"CJU_BA4ECLA": "BA4ECLA"}
-
-# SIGEL codes a turbine's status inconsistently (``Sim`` and ``Operação`` both mean
-# operating; ``1`` and null are ambiguous), and one CEG can mix statuses.
-SIGEL_OPERATING: tuple[str, ...] = ("Sim", "Operação")
-
-
-def membership(detail: pl.LazyFrame) -> pl.DataFrame:
-    """One row per (plant, conjunto) pair: first and last step, and row count.
-
-    ``conjunto`` is null for plants dispatched on their own. A plant that leaves a
-    conjunto and later returns shows as one pair spanning both stints.
-    """
-    return (
-        detail.group_by(PLANT, CONJUNTO)
-        .agg(
-            pl.col(TIME).min().alias("first"),
-            pl.col(TIME).max().alias("last"),
-            pl.len().alias("rows"),
-        )
-        .sort(PLANT, "first")
-        .collect(engine="streaming")
-    )
-
-
-def node_of(plant: pl.Expr, conjunto: pl.Expr) -> pl.Expr:
-    """The ONS node a plant's output is published under: its conjunto, else itself."""
-    return pl.coalesce(conjunto, plant)
-
-
-def stable_groups(
-    pairs: pl.DataFrame,
-    extra_nodes: Iterable[str] = (),
-    aliases: Mapping[str, str] | None = None,
-) -> pl.DataFrame:
-    """Connected components of the plant–node membership graph over all time.
-
-    Two ONS nodes fall in one group when some plant belonged to both at different
-    times, directly or through a chain of such plants. A group's set of plants
-    never changes, so its output is comparable across reorganizations.
-
-    Args:
-        pairs: rows of :func:`membership` (columns ``id_ons``,
-            ``id_ons_conjuntousina``).
-        extra_nodes: ONS node ids with no plant detail; each becomes its own group.
-        aliases: plant-detail node id → target node id (e.g. :data:`NODE_ALIASES`),
-            applied before grouping so a node spelled two ways is one node.
-
-    Returns:
-        Columns ``node`` (ONS node id) and ``stable_group`` (the smallest node id
-        in its group), one row per node.
-    """
-    parent: dict[str, str] = {}
-
-    def find(x: str) -> str:
-        parent.setdefault(x, x)
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    def union(a: str, b: str) -> None:
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[max(ra, rb)] = min(ra, rb)
-
-    # Plants are joined to their node; plant ids are prefixed so they never collide
-    # with a node id (a standalone plant's node id *is* its plant id).
-    aliases = aliases or {}
-    nodes = {aliases.get(n, n) for n in extra_nodes}
-    for plant, conjunto in pairs.select(PLANT, CONJUNTO).iter_rows():
-        node = conjunto if conjunto is not None else plant
-        node = aliases.get(node, node)
-        nodes.add(node)
-        union(f"plant:{plant}", node)
-
-    rows = [{NODE: n, "stable_group": None} for n in sorted(nodes)]
-    frame = pl.DataFrame(rows, schema={NODE: pl.String, "stable_group": pl.String})
-    roots = {n: find(n) for n in nodes}
-
-    # Label each group by its smallest node id. Every group holds at least one node,
-    # since each plant is joined to one, so plant keys never become labels.
-    labels: dict[str, str] = {}
-    for node in sorted(nodes):
-        labels.setdefault(roots[node], node)
-    return frame.with_columns(
-        pl.col(NODE)
-        .replace_strict({n: labels[roots[n]] for n in nodes})
-        .alias("stable_group")
-    )
+# Decided values (D-007), defined once in the silver config.
+NODE_ALIASES: dict[str, str] = dict(SilverConfig.node_aliases)
+SIGEL_OPERATING: tuple[str, ...] = SilverConfig.sigel_operating
 
 
 def long_gaps(
@@ -251,23 +170,6 @@ def group_composition(
     )
 
 
-def weighted_centre(
-    frame: pl.DataFrame, by: str | Sequence[str], weight: str, lat: str, lon: str
-) -> pl.DataFrame:
-    """Weight-averaged position per group (decimal degrees: ``latitude``,
-    ``longitude``).
-
-    Averaging degrees is accurate over the tens of km a node spans; it would not be
-    across the antimeridian, which Brazil does not reach.
-    """
-    w = pl.col(weight)
-
-    return frame.group_by(by).agg(
-        ((pl.col(lat) * w).sum() / w.sum()).alias("latitude"),
-        ((pl.col(lon) * w).sum() / w.sum()).alias("longitude"),
-    )
-
-
 def turbine_centres(
     turbines: pl.DataFrame,
     plant_groups: pl.DataFrame,
@@ -294,24 +196,17 @@ def turbine_centres(
         turbines.filter(pl.col("OPERACAO").is_in(list(statuses)))
         .with_columns(normalize_ceg(pl.col("CEG")).alias("ceg_key"))
         .join(plant_groups.unique("ceg_key"), on="ceg_key")
-    )
-    centres = weighted_centre(located, GROUP, "POT_MW", "geometry_y", "geometry_x")
-    distance = haversine_km(
-        pl.col("geometry_y"),
-        pl.col("geometry_x"),
-        pl.col("latitude"),
-        pl.col("longitude"),
+        .select(
+            GROUP,
+            pl.col("POT_MW").alias("rated_mw"),
+            pl.col("geometry_y").alias("latitude"),
+            pl.col("geometry_x").alias("longitude"),
+        )
     )
 
     return (
-        located.join(centres, on=GROUP)
-        .with_columns(distance.alias("km"))
-        .group_by(GROUP, "latitude", "longitude")
-        .agg(
-            pl.len().alias("turbines"),
-            pl.col("POT_MW").sum().alias("mw"),
-            pl.col("km").max().alias("radius_km"),
-            pl.col("km").quantile(0.9).alias("r90_km"),
-        )
+        group_turbine_centres(located)
+        .rename({"turbine_mw": "mw"})
+        .select(GROUP, "latitude", "longitude", "turbines", "mw", "radius_km", "r90_km")
         .sort(GROUP)
     )

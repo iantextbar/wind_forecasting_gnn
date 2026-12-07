@@ -8,7 +8,7 @@ Phases from data to paper. Each phase has a target window, a status and exit cri
 - **Weather and other features** are prepared in every data phase (1–5) alongside the ONS data. Node features are not all decided yet.
 
 ## Current position
-*Updated 2026-12-05.*
+*Updated 2026-12-07.*
 
 Phase 1 is done except the ONS download-date manifest. Bronze exists for 19 sources (D-028), ERA5 included since 2026-12-03; the ONS, SIGEL and INMET code is merged into `main` (PRs #1 and #2).
 
@@ -18,7 +18,9 @@ Phase 2 is in progress on branch `bronze_eda`. The EDA is organized by question 
 
 **Open questions for the user** (to review together): none from the review sheet except D-015 (deferred until the user knows whether the university's server is available), in [EDA_DECISION_REVIEW.md](EDA_DECISION_REVIEW.md); every other item, including D-003, D-006 and D-021, is decided (2026-12-05). Proposed from the user's edge ideas (2026-12-05): D-035 (how edges use the wind), D-036 (back-trajectories), D-037 (the edge-source ablation). Pending the user's go: the upwind-ocean check for D-019. Deferred by the user until after silver (2026-12-05): how the paper shows the hourly-weather claim given `06` §6, D-037's core steps, D-035/D-036.
 
-**Next session:** start silver (phase 3). Every data decision it needs is taken; D-015 waits on the university's server, and the paper-claim questions (D-035–D-037, the D-019 check) wait until after silver.
+**Silver (phase 3) is built** on branch `silver` (D-038): eight tables from `uv run python -m scripts.silver`, 2.5 min under the memory cap, with pandera contracts, a no-leakage test (inputs unchanged when later data is removed) and timezone tests; 208 tests pass.
+
+D-038's open points are settled (input shares count published members only; targets above capacity kept). **Next session:** the silver EDA (phase 4). D-015 waits on the university's server; the paper-claim questions (D-035–D-037, the D-019 check) are next after silver.
 
 **Plan change (2026-11-24):** the weather data arrives later than phase 1 planned. Instead of waiting, the ONS + SIGEL stream (capacity factor, curtailment, registries, turbines) goes ahead through phases 2 and 3: bronze EDA, data decisions, silver. ERA5 and INMET join each phase when they arrive, so their work is the remaining half rather than the whole.
 
@@ -28,7 +30,7 @@ Phase 2 is in progress on branch `bronze_eda`. The EDA is organized by question 
 |---|---|---|---|
 | 1 | Bronze layer | Nov 23 – Nov 29 | `In progress` |
 | 2 | Bronze EDA and data decisions | Nov 25 – Dec 3 (ONS + SIGEL first) | `In progress` |
-| 3 | Silver layer | Nov 28 – Dec 6 (ONS + SIGEL first) | `Not started` |
+| 3 | Silver layer | Nov 28 – Dec 6 (ONS + SIGEL first) | `Done` |
 | 4 | Silver EDA | Dec 7 – Dec 9 | `Not started` |
 | 5 | Gold layer and infrastructure | Dec 7 – Dec 13 | `Not started` |
 | 6 | Baselines | Dec 14 – Dec 20 | `Not started` |
@@ -88,12 +90,14 @@ Start drafting the related-work, data and method sections in December, alongside
 - **Ideas to evaluate:**
   - **Edge ideas from the user's notes (2026-12-05)**, recorded as D-035 (hard mask vs soft features, learned and wind-conditioned decay), D-036 (back-trajectories) and D-019 (ERA5 cells as weather nodes), ordered in the ablation D-037.
   - **Weather for regimes:** weather variables that switch between edge sets (e.g. trade-wind vs frontal regimes). Compatible with D-018, since weather still acts through edges. Optional.
-  - **Probabilistic output:** intervals by conformal prediction, or predictive distributions. Hourly errors are correlated, which breaks the exchangeability that split conformal assumes, so calibration must roll forward in time. Optional; outside the core paper.
+  - **Turbine attributes as node features (deferred by the user, 2026-12-06):** capacity-weighted hub height, rotor diameter and specific power (rated power ÷ rotor area, which shapes the power curve), given to every model. They change over time per group as plants join (54 groups gained 312 plants), so each plant counts from its first plant-detail row; SIGEL keeps no history of turbine changes (its repeated records are plan-vs-built versions, not repowering). Cleaned values are in silver `turbines`.
+- **Probabilistic output:** intervals by conformal prediction, or predictive distributions. Hourly errors are correlated, which breaks the exchangeability that split conformal assumes, so calibration must roll forward in time. Optional; outside the core paper.
   - **Wake-interference edges from SIGEL layer 1** (`Região de Interferência`). Each polygon is an area of about 5 × 6 km drawn around one farm from a wind rose (`NUM_PETALAS` sectors of 12 or 16), reaching furthest on the side the prevailing wind comes from (`DIRECAO_PREDO`). It marks where another farm could put this one in its wake. "Farm j has turbines inside farm i's region" defines a directed, sparse edge j → i that the wind's direction sets: a static, physically grounded edge source to compare with ERA5-driven edges (D-004), alongside a simpler variant using only each farm's `DIRECAO_PREDO`. To check: how many node pairs it connects once farms are mapped to nodes, and whether it is too sparse at the conjunto level. Data quirks: 188 regions have no direction, one has an invalid value (30545), one has no polygon.
 
 ### 3. Silver layer
 - **Work:** cleaned, validated, time-aligned data and features (D-001), following the phase-2 decisions.
 - **Exit criteria:** silver exists; pandera checks pass at the bronze → silver boundary; the no-leakage and timezone tests pass.
+- **Progress (2026-12-07):** every exit criterion is met (D-038): tables `node_members`, `plants`, `turbines`, `nodes`, `ons_node_halfhour`, `ons_node_hour`, `node_hour`, `node_weather_hour`; D-032's numbers reproduced; ERA5 aligned with measured wind. Open points settled the same day. Not yet committed. One day past the target window (Dec 6).
 
 ### 4. Silver EDA
 - **Exit criteria:** descriptive statistics and the paper's data figures: a map of the plants, capacity-factor distributions, wind roses, how often curtailment happens.
