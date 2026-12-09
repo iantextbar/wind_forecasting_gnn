@@ -12,27 +12,12 @@ from collections.abc import Sequence
 import numpy as np
 import polars as pl
 
-
-def bearing_deg(lat1: pl.Expr, lon1: pl.Expr, lat2: pl.Expr, lon2: pl.Expr) -> pl.Expr:
-    """Initial great-circle bearing from point 1 to 2, degrees clockwise from north."""
-    phi1, phi2 = lat1.radians(), lat2.radians()
-    dlmb = (lon2 - lon1).radians()
-    y = dlmb.sin() * phi2.cos()
-    x = phi1.cos() * phi2.sin() - phi1.sin() * phi2.cos() * dlmb.cos()
-
-    return (pl.arctan2(y, x).degrees() + 360) % 360
-
-
-def circular_mean_deg(degrees: pl.Expr) -> pl.Expr:
-    """Mean direction of angles in degrees (averaging unit vectors, not numbers)."""
-    rad = degrees.radians()
-    return (pl.arctan2(rad.sin().mean(), rad.cos().mean()).degrees() + 360) % 360
-
-
-def angle_difference_deg(a: pl.Expr, b: pl.Expr) -> pl.Expr:
-    """Smallest absolute difference between two directions, in [0, 180] degrees."""
-    d = (a - b).abs() % 360
-    return pl.when(d > 180).then(360 - d).otherwise(d)
+# Re-exported: the notebooks and tests import them from here.
+from scripts.utils.geo import (  # noqa: F401
+    angle_difference_deg,
+    bearing_deg,
+    circular_mean_deg,
+)
 
 
 def _pearson(

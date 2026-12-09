@@ -13,18 +13,10 @@ from datetime import timedelta
 
 import polars as pl
 
-EARTH_RADIUS_KM = 6371.0088  # mean Earth radius (IUGG)
-ONS_TIME_ZONE = "America/Sao_Paulo"  # D-030
+from scripts.silver.time import ONS_TIME_ZONE
 
-
-def haversine_km(lat1: pl.Expr, lon1: pl.Expr, lat2: pl.Expr, lon2: pl.Expr) -> pl.Expr:
-    """Great-circle distance in km between points given in decimal degrees."""
-    phi1, phi2 = lat1.radians(), lat2.radians()
-    dphi = (lat2 - lat1).radians()
-    dlmb = (lon2 - lon1).radians()
-    a = (dphi / 2).sin() ** 2 + phi1.cos() * phi2.cos() * (dlmb / 2).sin() ** 2
-
-    return 2 * EARTH_RADIUS_KM * a.sqrt().arcsin()
+# Re-exported: the notebooks and tests import it from here.
+from scripts.utils.geo import haversine_km  # noqa: F401
 
 
 def latest_positions(stations: pl.DataFrame) -> pl.DataFrame:

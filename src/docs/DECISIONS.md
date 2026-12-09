@@ -36,6 +36,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - 2026-12-05: **decided by the user** (review sheet 4.5), replacing the `raw/` extracts above: silver interpolates `u` and `v` bilinearly from the 4 surrounding bronze cells at each stable group's capacity-weighted turbine centre (D-007); never angles. No bias correction (ERA5 reads a median 1.35 m/s below measured wind; weather only builds edges, D-018).
   - **Why bilinear:** nearly equal to the nearest cell against measured wind, but it varies smoothly with position, so nodes that share a cell (156 of 202) do not get identical winds.
   - **Limit to state in the paper:** ERA5 resolves features of several grid lengths (0.25° ≈ 28 km per cell; effective resolution about 100 km or more, *from memory, unchecked*). For farms closer than that, edges follow the regional wind direction: which of i → j or j → i is on is set by the bearing between them, and local differences in wind between them (terrain, sea breeze, wakes) are not represented. Bilinear blending smooths, it does not add that information.
+- 2026-12-07: implemented in silver (`node_weather_hour`, D-038) at each usable group's fixed centre. Against the groups' measured wind, the median correlation is 0.812, as in `06`.
 
 ### D-028 Bronze ingestion architecture
 `Decided` · 2026-11-24
@@ -78,6 +79,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Before 2019:** the repeated hour at the end of daylight saving is unreliable. Outside the study period.
 - 2026-11-29: `05_inmet` checked the clock in every year from 2021 to 2026: the plants' measured wind best matches INMET (UTC) at an offset of −30 or 0 min each year; a wrong clock would move it by 180 min. The "other years" limit above is resolved for the study period.
 - 2026-12-04: Proposed → Decided by the user on the evidence above. ONS did not answer the email asking to confirm the convention.
+- 2026-12-07: silver relabels every value to the **end** of its interval, in UTC (D-038, chosen by the user), so one rule holds for every source: at origin T, a value is an input iff its label is ≤ T. Tested on the 2023-08-15 blackout's half-hour (08:30 local → label 12:00 UTC).
 
 ### D-032 Target cleaning rules
 `Decided` · 2026-11-29
@@ -92,6 +94,8 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Thresholds:** 3 h, 95% and 2% are judgement calls; the notebook shows the counts by run length. Two-hour ties stay unmasked (74% unexplained, but some natural).
 - **Evidence:** notebook `03_target_quality`; code `scripts.eda.target`.
 - 2026-12-04: Proposed → Decided by the user, rules and thresholds as proposed. A masked value counts as missing: in past inputs it lowers the share of capacity present (D-018 amendment); as a target it is not scored.
+- 2026-12-06: **inputs use causal forms** (decided by the user, D-038): stuck runs and output above capacity are decided with later hours, which an input at T may not use. The target mask applies the rules as above; the input mask flags a stuck run from its third hour and output above the capacity known so far.
+- 2026-12-07: silver reproduces the masked shares at the ONS-node level, except validation (1.62% instead of 1.66%): the EDA masked `CJU_BACLA`'s 720 hours of missing capacity, which have an earlier value to carry forward, so by the rule above they are kept. Details in D-038.
 
 ### D-033 INMET time convention and invalid data
 `Decided` · 2026-11-29
@@ -111,6 +115,49 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Evidence:** notebook `06_era5`; code `scripts.eda.era5`.
 - 2026-12-05: **products amended by the user** (review sheet 4.6c): the context grids are not left unused. `era5_contexto` (`u100`, `v100`, `msl`) and `era5_contexto_850` (`u`, `v` at 850 hPa), 0.5° over 5°N–45°S and 70°W–0°, cover the South Atlantic upwind of the farms, where there are no farms or stations. They feed the weather-node variant (D-019). Time and preliminary data (a, b) are still to be confirmed.
 - 2026-12-05: **time and preliminary data accepted by the user** (review sheet 4.6a–b): values with `valid_time` ≤ T are inputs at origin T (under D-023's assumption). 2026-10 (ERA5T) is re-downloaded once final, before the single test evaluation (D-027); if the final data is not out in time, ERA5T is kept and the paper says so. *Unchecked, from memory:* final ERA5 follows ERA5T by 2–3 months, so October's should appear around early January.
+
+### D-038 Silver layer design
+`Decided` · 2026-12-07 (discussed with the user 2026-12-05/06)
+- **Requirements** (each checked by the build or a test):
+  - R1: gold-facing tables hold every (entity, hour) of the study period once; a gap is a row with nulls.
+  - R2: times are UTC.
+  - R3: inputs are causal: an input at T does not change when data after T is removed.
+  - R4: every dropped row or masked value is counted by reason, in the log and the metadata.
+  - R5: deterministic output, sorted by keys.
+  - R6: metadata records inputs and their fingerprints, raw modification times, config, code hash and git commit.
+  - R7: the build stays under the 2.2 GB memory cap.
+  - R8: unchanged tables are skipped.
+  - R9: every threshold sits in one config object.
+  - R10: silver reproduces the EDA's numbers.
+  - R11: nothing is fitted on data (scalers and climatologies are fitted on train, later).
+- **Time convention** (option B, chosen by the user): every silver `time` is the UTC instant at which a value becomes complete, i.e. the end of its interval (ONS: start + step; ERA5 `valid_time` unchanged). At origin T a value is an input iff `time ≤ T`, for every source; the target for horizon h is the value labelled T + h.
+- **Storage:** Parquet, long, one directory per table with `_silver_meta.json`. Tables built in parts keep their parts (one per UTC month, or per batch of 20 ONS nodes). Missing values are null, never NaN (the build rejects NaN: Polars orders it above every number, so range checks miss it).
+- **Tables** (one grain each):
+  - `node_members`: ONS node → stable group, and its span (first and last target hour).
+  - `plants`: plant → CEG, group, first and last half-hour in the plant detail.
+  - `turbines`: SIGEL turbines, one current record each.
+  - `nodes`: one row per group: usable, region, fixed position, spread, centre shift, prevailing direction.
+  - `ons_node_halfhour`: curtailment and measured wind per ONS node and half-hour.
+  - `ons_node_hour`: the target per ONS node, on a complete grid within its span, with each D-032 rule as a flag and the D-022 training value.
+  - `node_hour`: per group and hour (complete grid): `cf`, `share_present`, `limited_share` (inputs), `target_cf` (main score), `target_cf_train` (training and second score). A value is null where it may not be used; there are no separate masks.
+  - `node_weather_hour`: ERA5 `u100`/`v100` per group and hour.
+- **Architecture:** bronze's pattern (one generic pipeline, a declarative spec per source) fits sources that differ in *values*. Silver's tables differ in *behaviour* and depend on one another, so silver is a small dependency graph of tables. Each table is a pure transform registered in `scripts.silver.tables` with its inputs, pandera schema and keys; one harness (`scripts.silver.build`) does all I/O (build order by `graphlib`, skipping, validation, atomic writes, metadata). Builds read only through an injected `Reader`, so tests run on in-memory frames. Two build shapes: whole-table, or parted (months, or node batches for per-node series rules). Rejected: Dagster/Kedro/Hamilton (only the ordering would be used); a class hierarchy (only the harness is shared).
+- **Code layout:** `src/scripts/silver/` (`config`, `time`, `build`, `tables`, `schemas`, `nodes`, `target`, `weather`, `__main__`); reusable geometry in `scripts.utils.geo`. Rules used by both the EDA and silver live in silver; `scripts.eda` imports them (one implementation per rule).
+- **Decided with the user (2026-12-06):**
+  - **Inputs use causal rules.** D-032's stuck-run and above-capacity rules look ahead (a run's later hours, all later capacity). The target mask uses them as decided; the input mask uses causal forms: a stuck run from its third hour, output above the capacity known so far.
+  - **Hourly training value on limited hours** (D-022 is per half-hour; the target is hourly): the larger of the published hourly output and the mean of the two half-hours, a limited half-hour contributing ONS's estimate and the other its measured output. Null if a limited half-hour lacks valid wind at some plant.
+  - **Expected members:** an ONS node is expected from its first to its last target row. Capacity is carried into missing hours.
+  - **No curtailment record** (1.2% of node-hours, in blocks): unknown, not unlimited. Neither target is scored there; the input `limited_share` counts it as 0; the zero-output rule reads it as no limit, as the EDA did.
+  - **Fixed centre** per group (today's operating turbines). Measured: the month-by-month centre moves a median 0 km from it, 90% within 2.8 km, at most 8.3 km, against ERA5's ~28 km cell.
+  - **Turbine attributes** (hub height, rotor diameter, specific power) are not node features for now; deferred by the user (ROADMAP ideas). They are kept, cleaned, in `turbines`.
+- **Results of the first build** (bronze of 2026-12-03; 2.5 min, peak 0.93 GB):
+  - 153 groups with target rows, 152 usable: `CJU_BAPND` and `CJU_BAVDB` exist only as phantom rows and drop out; `CJU_PISR0B` has no capacity. 144 groups positioned by turbines, 8 by collector coordinates.
+  - D-032 at the ONS-node level, masked target: 4.46% (train), 1.62% (validation), 1.95% (test). This reproduces the EDA except two deliberate changes: `CJU_BACLA`'s 720 validation hours are carried forward, as D-032's text says (the EDA masked them), and the `BA4ECLA` alias gives 2 zero hours their wind. The causal input forms mask 4.24%, 1.49% and 1.81%.
+  - Group level, over active group-hours: main score on 83.8% (train), 57.9% (validation) and 55.2% (test); training target null on 10.5%, 9.6% and 4.4%; input `cf` null on 4.0%, 1.5% and 1.8%.
+  - Time check on real data: measured wind labelled t correlates best with ERA5 at t and t − 1 h (median r 0.812 and 0.811, the `06` value), as an hourly mean ending at t should.
+- **Revisit if:** ONS revisions make full rebuilds slow (now 2.5 min): rebuild changed months only, from per-part fingerprints.
+- 2026-12-07: **targets above capacity are kept as they are** (decided by the user): 746 group-hours (0.01%) have `target_cf_train` > 1.02, 695 of them on limited hours where ONS's estimate exceeds installed capacity (24 exceed 1.1); `target_cf` reaches 1.69 on the 325 ONS-node hours D-032 keeps because a later capacity explains them. Capping would invent values, and the hours are too few to matter.
+- 2026-12-07: **input shares count published members only** (decided by the user). Counting a member as expected until its last row told the inputs whether a silent member comes back. Now `share_present` and `limited_share` divide by the capacity of the members with a row at that hour (`members_published`); a D-032 mask still lowers the share (216,352 node-hours), a member with no row does not. Rejected: counting members, because reorganizations change counts with nothing missing (49 members stop while their group continues, in 17 groups); counting members from their first row on, because retired members would stay expected (1.06M member-hours); a timeout after the last row, because it would wrongly lower the share for K hours after each of those 49 stops to catch two gaps. Cost, to state in the paper: a silent member is not signalled in the inputs (`CJU_BACLA` 144 h, `CJU_CEESTI` 24 h). Targets keep the span rule, so neither is scored during a gap. Input shares below 1 fall from 4.55% to 4.45% of active train group-hours; targets are unchanged.
 
 ## Graph and model
 
@@ -159,6 +206,8 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - 2026-11-27: Open → Proposed (stable groups), waiting for the user's confirmation.
 - 2026-12-04: Proposed → Decided by the user (stable groups). Reasons, in order of weight: the conjunto is the level ONS operates at (*not verified against ONS documents*); the target is published at that level, and plant detail reproduces it only approximately; groups stay comparable across reorganizations; lower cost. Cost alone does not justify it, since top-k edges would make plants affordable. ONS nodes as published (N = 204, about 1.8 GB per layer) were also affordable.
 - 2026-12-04: checks on data through 2026-11-19. Each group's plants are now under one ONS node (`CJU_CESEM` and `CJU_CESERA` merged into `CJU_CEESER` on 2026-10-29). `BA4ECLA` (target) is `CJU_BA4ECLA`, a member of the `BACLA2X` group, so the alias leaves 155 groups; `CJU_BAPND`, `CJU_BAVDB` and `CJU_PISR0B` have no installed capacity in the study period, leaving about 152 usable. `RNESF4` moved into `CJU_RNMNR` in 2023 and has no earlier target rows. 54 groups gained plants after their first (312 plants). Reproduced in `02_node_definition` §8 (`scripts.eda.nodes.group_composition`); 75 registry wind plants never appear in the plant detail, 62 of them in a target conjunto.
+- 2026-12-06: **fixed position** (the user's choice, D-038): one centre per group from today's operating turbines, not one per period. Measured in silver: the centre of the turbines whose plants had joined by each month lies a median 0 km from it, 90% within 2.8 km, at most 8.3 km (ERA5 cells are ~28 km). Expected members (for the share present and complete targets) are a node's span in the target.
+- 2026-12-07: silver counts 153 groups with target rows, 152 usable; `CJU_BAPND` and `CJU_BAVDB` exist only as phantom rows and drop out with them.
 - 2026-12-04: **dense attention** (decided by the user). At about 152 nodes it is affordable, and top-k would add a choice of k for little expected gain (*judgement, not tested*).
 - 2026-12-04: **group details** (decided by the user).
   - **Members missing:** past inputs use capacity factor over the members present, plus the share of expected capacity present (D-018). Expected means the members that exist at that date, not every id the group ever had. The target is scored only when all expected capacity is present. How many hours this masks is not yet counted.
@@ -348,6 +397,8 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **Evidence** (`04_curtailment` §5, `scripts.eda.curtailment`; train and validation only, unlimited half-hours where the estimate can be checked): with all wind valid, the estimate's bias is +1.0 MW (train) and +2.7 MW (validation), mean absolute error 9.6 and 12.1 MW (mean output 67 and 95 MW). With some wind missing it is −26.5 and −19.6 MW, error 28.9 and 24.8 MW. Cause, from ONS procedure RO-AO.BR.13 Rev. 09 (18/06/2026), item 5.2.2.5: a plant with failed wind or availability data is left out of its conjunto's estimate. The estimate comes from each plant's wind-to-power curve applied to measured wind every half-hour (items 4.10, 5.2.2.2); new plants without a curve use past generation (5.2.2.7). Per-node bias corrections fitted on train made validation worse (15.4 → 23.7 MW), and summed plant estimates (`val_geracaoestimada`) match the node estimate.
   - **Limits:** accuracy is checked only on unlimited half-hours; it is assumed, not shown, during limits. Whether older data was recalculated under the current revision is unknown. The curve-fitting rules (Submódulo 2.4) were not read.
   - **Check:** training on the estimate should not raise error on measured, uncurtailed test hours; compare with the plain mask.
+- 2026-12-06: **hourly rule and unknown hours** (decided by the user, D-038). A limited hour's training value is the larger of the published output and the mean of its half-hours (estimate on limited ones, measured output on the other); null if a limited half-hour lacks valid wind. Node-hours with no curtailment record (1.2%) are unknown: neither target is scored.
+- 2026-12-07: counted at the group level (D-038): the main score covers 83.8% of active group-hours in train, 57.9% in validation and 55.2% in test; the training target is null on 10.5%, 9.6% and 4.4%. Open: 746 group-hours whose training target exceeds capacity (the estimate above installed capacity).
 - 2026-12-04: **horizon** (decided by the user, before any model result). Main band 4–8 h; results reported for 1–12 h, which costs nothing since the model forecasts all horizons at once. Below about 4 h persistence leaves little to gain; 4–8 h is intraday. Headline: skill against persistence with the daily cycle added back (`CF(t) − mean(t) + mean(t + h)`, means per node, month and hour, fitted on train), the best simple forecast at 4–8 h (`07` §1), averaged over 4–8 h. No weather forecasts as inputs: day-ahead is out of scope.
   - **Evidence:** `07_spatiotemporal_structure` §4 (train, best node chosen on the first half and scored on the second): beyond a node's own anomaly at t, the best upstream node's anomaly at t adds a median 0.03 R² at 4–10 h, about 5% of the variance the node's own history leaves (own R² 0.45 at 4 h, 0.24 at 8 h). The best upstream node beats the best downstream one at 74–75% of 68 nodes at 2–4 h, 68–71% at 5–8 h and 60–62% at 9–12 h (50% if direction did not matter). It stays about 100 km away instead of moving farther as h grows, so the signal at 4–8 h is not plain advection from far upstream (*inference*). Single best node, linear, static SIGEL direction: a graph combining many nodes may gain more (not tested).
 - 2026-12-04: Proposed → Decided (horizon, metrics and curtailed steps).

@@ -8,6 +8,7 @@ dependencies = [
     "h5netcdf>=1.8.3",
     "h5py>=3.16.0",
     "numpy>=2.5.5",
+    "pandera[polars]>=0.36.0",
     "polars>=2.1.0",
 ]
 

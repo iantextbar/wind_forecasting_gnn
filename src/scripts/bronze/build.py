@@ -37,6 +37,7 @@ from scripts.utils.checks import (
     count_duplicate_key_rows,
     find_overlaps,
 )
+from scripts.utils.files import swap_into_place
 from scripts.utils.paths import DataPaths
 from scripts.utils.provenance import git_commit, sha256_file
 
@@ -193,7 +194,7 @@ def build_bronze(
         meta_text = json.dumps(metadata, indent=2, ensure_ascii=False)
         (staging / META_FILENAME).write_text(meta_text)
 
-        _swap_into_place(staging, output_dir)
+        swap_into_place(staging, output_dir)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -425,22 +426,6 @@ def _rename_to_parts(staging: Path, ordered: list[FileReport]) -> None:
     for index, report in enumerate(ordered):
         staged = staging / f"{Path(report.raw_file).stem}.parquet"
         staged.rename(staging / PART_NAME_TEMPLATE.format(index=index))
-
-
-def _swap_into_place(staging: Path, target: Path) -> None:
-    """Replace ``target`` with the complete staging directory.
-
-    Readers never see a half-written source: the old output stays in place until
-    the new one is complete, and is removed only after the swap.
-    """
-    retired = target.with_name(f".{target.name}.retired")
-    shutil.rmtree(retired, ignore_errors=True)
-
-    if target.exists():
-        target.rename(retired)
-    staging.rename(target)
-
-    shutil.rmtree(retired, ignore_errors=True)
 
 
 def _fingerprint(spec: SourceSpec, hashes: Mapping[str, str]) -> str:

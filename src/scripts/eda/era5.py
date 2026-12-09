@@ -13,49 +13,14 @@ from datetime import datetime
 import numpy as np
 import polars as pl
 
-from scripts.bronze.readers import Era5Grid
 from scripts.eda.bronze import part_metadata
+
+# Re-exported: the notebooks and tests use it from here.
+from scripts.silver.weather import node_cells  # noqa: F401
 from scripts.utils.paths import DataPaths
 
 TIME = "valid_time"
 CELL_KEYS = ["latitude", "longitude"]
-
-
-def node_cells(nodes: pl.DataFrame, node: str, grid: Era5Grid) -> pl.DataFrame:
-    """The 4 grid cells around each node inside ``grid``, with their weights.
-
-    Args:
-        nodes: ``node``, ``latitude``, ``longitude`` (degrees).
-
-    Returns:
-        4 rows per node inside the grid (none for nodes outside): ``node``, cell
-        ``latitude`` and ``longitude``, ``bilinear`` weight (sums to 1 per node)
-        and ``nearest`` weight (1 on the closest cell, 0 elsewhere).
-    """
-    rows = []
-    n_lat, n_lon = len(grid.latitudes), len(grid.longitudes)
-    for name, lat, lon in nodes.select(node, *CELL_KEYS).iter_rows():
-        if not (grid.south <= lat <= grid.north and grid.west <= lon <= grid.east):
-            continue
-
-        # Fractional position, in cells, from the north-west corner.
-        y, x = (grid.north - lat) / grid.step, (lon - grid.west) / grid.step
-        i, j = min(int(y), n_lat - 2), min(int(x), n_lon - 2)
-        fy, fx = y - i, x - j
-        near = (i + int(fy > 0.5), j + int(fx > 0.5))
-        for di, wy in ((0, 1 - fy), (1, fy)):
-            for dj, wx in ((0, 1 - fx), (1, fx)):
-                rows.append(
-                    {
-                        node: name,
-                        "latitude": float(grid.latitudes[i + di]),
-                        "longitude": float(grid.longitudes[j + dj]),
-                        "bilinear": wy * wx,
-                        "nearest": float((i + di, j + dj) == near),
-                    }
-                )
-
-    return pl.DataFrame(rows)
 
 
 def weight_matrix(

@@ -12,19 +12,17 @@ from datetime import timedelta
 import polars as pl
 
 from scripts.eda.nodes import CONJUNTO, NODE, PLANT, node_of
+from scripts.silver.config import SilverConfig
+
+# Re-exported: the notebooks and tests use them from here.
+from scripts.silver.target import held_at_limit, zero_output_cause  # noqa: F401
 
 TIME = "din_instante"
 
-# Typical cut-in speed of modern wind turbines (3–4 m/s): below it a turbine does
-# not produce. Taken from manufacturers' specifications, not from this data
-# (SIGEL has no cut-in speed); measured hub wind below it explains zero output.
-CUT_IN_MS = 3.0
-# Hourly mean wind above this does not occur at Brazilian wind sites; the plant
-# detail holds readings up to 1,082 m/s, which are sensor errors.
-MAX_PLAUSIBLE_WIND_MS = 40.0
-# Output within this many MW of the limit counts as held at the limit: hourly
-# means of half-hourly values, published with three decimals or as whole MW.
-AT_LIMIT_TOLERANCE_MW = 0.5
+# Thresholds decided in D-032, defined once in the silver config.
+CUT_IN_MS = SilverConfig.cut_in_ms
+MAX_PLAUSIBLE_WIND_MS = SilverConfig.max_plausible_wind_ms
+AT_LIMIT_TOLERANCE_MW = SilverConfig.at_limit_tolerance_mw
 
 
 def constant_runs(
@@ -97,37 +95,4 @@ def hourly_wind(detail: pl.LazyFrame, every: str = "1h") -> pl.LazyFrame:
             pl.col("val_ventoverificado").mean().alias("wind_ms"),
             pl.len().alias("readings"),
         )
-    )
-
-
-def zero_output_cause(cut_in_ms: float = CUT_IN_MS) -> pl.Expr:
-    """Most likely cause of a zero-output hour, from limit and wind columns.
-
-    Expects ``limited_any``, ``limit_mw`` and ``wind_ms`` (nulls where the tables
-    have no row). Order matters: an order to stop explains zero output whatever
-    the wind.
-    """
-    return (
-        pl.when(pl.col("limited_any") & (pl.col("limit_mw") == 0))
-        .then(pl.lit("ordered to zero"))
-        .when(pl.col("wind_ms").is_null())
-        .then(pl.lit("no wind reading"))
-        .when(pl.col("wind_ms") < cut_in_ms)
-        .then(pl.lit("calm"))
-        .when(pl.col("limited_any"))
-        .then(pl.lit("limited above zero, wind present"))
-        .otherwise(pl.lit("wind present, no limit"))
-    )
-
-
-def held_at_limit(tolerance_mw: float = AT_LIMIT_TOLERANCE_MW) -> pl.Expr:
-    """True where an hour's output equals its curtailment limit.
-
-    Expects ``value`` (output, MW), ``limited_all`` and ``limit_mw``. Output pinned
-    to a limit stays flat because of the operator, not because a sensor stuck.
-    """
-    at_limit = (pl.col("value") - pl.col("limit_mw")).abs() <= tolerance_mw
-
-    return (pl.col("limited_all").fill_null(False) & at_limit.fill_null(False)).alias(
-        "held_at_limit"
     )
