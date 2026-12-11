@@ -37,6 +37,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **Why bilinear:** nearly equal to the nearest cell against measured wind, but it varies smoothly with position, so nodes that share a cell (156 of 202) do not get identical winds.
   - **Limit to state in the paper:** ERA5 resolves features of several grid lengths (0.25° ≈ 28 km per cell; effective resolution about 100 km or more, *from memory, unchecked*). For farms closer than that, edges follow the regional wind direction: which of i → j or j → i is on is set by the bearing between them, and local differences in wind between them (terrain, sea breeze, wakes) are not represented. Bilinear blending smooths, it does not add that information.
 - 2026-12-07: implemented in silver (`node_weather_hour`, D-038) at each usable group's fixed centre. Against the groups' measured wind, the median correlation is 0.812, as in `06`.
+- 2026-12-09: the limit above, measured (`08_silver_eda` §16): below 20 km, ERA5 speed correlates at r ≥ 0.99 between groups; 120 of 152 groups have another within 23.7 km, the distance air moves in one hour. Consequences for edges and the within-cluster idea: D-035.
 
 ### D-028 Bronze ingestion architecture
 `Decided` · 2026-11-24
@@ -139,7 +140,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - `nodes`: one row per group: usable, region, fixed position, spread, centre shift, prevailing direction.
   - `ons_node_halfhour`: curtailment and measured wind per ONS node and half-hour.
   - `ons_node_hour`: the target per ONS node, on a complete grid within its span, with each D-032 rule as a flag and the D-022 training value.
-  - `node_hour`: per group and hour (complete grid): `cf`, `share_present`, `limited_share` (inputs), `target_cf` (main score), `target_cf_train` (training and second score). A value is null where it may not be used; there are no separate masks.
+  - `node_hour`: per group and hour (complete grid): `input_capacity_factor`, `share_present`, `limited_share` (inputs), `target_capacity_factor` (main score), `target_capacity_factor_train` (training and second score). A value is null where it may not be used; there are no separate masks.
   - `node_weather_hour`: ERA5 `u100`/`v100` per group and hour.
 - **Architecture:** bronze's pattern (one generic pipeline, a declarative spec per source) fits sources that differ in *values*. Silver's tables differ in *behaviour* and depend on one another, so silver is a small dependency graph of tables. Each table is a pure transform registered in `scripts.silver.tables` with its inputs, pandera schema and keys; one harness (`scripts.silver.build`) does all I/O (build order by `graphlib`, skipping, validation, atomic writes, metadata). Builds read only through an injected `Reader`, so tests run on in-memory frames. Two build shapes: whole-table, or parted (months, or node batches for per-node series rules). Rejected: Dagster/Kedro/Hamilton (only the ordering would be used); a class hierarchy (only the harness is shared).
 - **Code layout:** `src/scripts/silver/` (`config`, `time`, `build`, `tables`, `schemas`, `nodes`, `target`, `weather`, `__main__`); reusable geometry in `scripts.utils.geo`. Rules used by both the EDA and silver live in silver; `scripts.eda` imports them (one implementation per rule).
@@ -153,10 +154,10 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Results of the first build** (bronze of 2026-12-03; 2.5 min, peak 0.93 GB):
   - 153 groups with target rows, 152 usable: `CJU_BAPND` and `CJU_BAVDB` exist only as phantom rows and drop out; `CJU_PISR0B` has no capacity. 144 groups positioned by turbines, 8 by collector coordinates.
   - D-032 at the ONS-node level, masked target: 4.46% (train), 1.62% (validation), 1.95% (test). This reproduces the EDA except two deliberate changes: `CJU_BACLA`'s 720 validation hours are carried forward, as D-032's text says (the EDA masked them), and the `BA4ECLA` alias gives 2 zero hours their wind. The causal input forms mask 4.24%, 1.49% and 1.81%.
-  - Group level, over active group-hours: main score on 83.8% (train), 57.9% (validation) and 55.2% (test); training target null on 10.5%, 9.6% and 4.4%; input `cf` null on 4.0%, 1.5% and 1.8%.
+  - Group level, over active group-hours: main score on 83.8% (train), 57.9% (validation) and 55.2% (test); training target null on 10.5%, 9.6% and 4.4%; input `input_capacity_factor` null on 4.0%, 1.5% and 1.8%.
   - Time check on real data: measured wind labelled t correlates best with ERA5 at t and t − 1 h (median r 0.812 and 0.811, the `06` value), as an hourly mean ending at t should.
 - **Revisit if:** ONS revisions make full rebuilds slow (now 2.5 min): rebuild changed months only, from per-part fingerprints.
-- 2026-12-07: **targets above capacity are kept as they are** (decided by the user): 746 group-hours (0.01%) have `target_cf_train` > 1.02, 695 of them on limited hours where ONS's estimate exceeds installed capacity (24 exceed 1.1); `target_cf` reaches 1.69 on the 325 ONS-node hours D-032 keeps because a later capacity explains them. Capping would invent values, and the hours are too few to matter.
+- 2026-12-07: **targets above capacity are kept as they are** (decided by the user): 746 group-hours (0.01%) have `target_capacity_factor_train` > 1.02, 695 of them on limited hours where ONS's estimate exceeds installed capacity (24 exceed 1.1); `target_capacity_factor` reaches 1.69 on the 325 ONS-node hours D-032 keeps because a later capacity explains them. Capping would invent values, and the hours are too few to matter.
 - 2026-12-07: **input shares count published members only** (decided by the user). Counting a member as expected until its last row told the inputs whether a silent member comes back. Now `share_present` and `limited_share` divide by the capacity of the members with a row at that hour (`members_published`); a D-032 mask still lowers the share (216,352 node-hours), a member with no row does not. Rejected: counting members, because reorganizations change counts with nothing missing (49 members stop while their group continues, in 17 groups); counting members from their first row on, because retired members would stay expected (1.06M member-hours); a timeout after the last row, because it would wrongly lower the share for K hours after each of those 49 stops to catch two gaps. Cost, to state in the paper: a silent member is not signalled in the inputs (`CJU_BACLA` 144 h, `CJU_CEESTI` 24 h). Targets keep the span rule, so neither is scored during a gap. Input shares below 1 fall from 4.55% to 4.45% of active train group-hours; targets are unchanged.
 
 ## Graph and model
@@ -246,6 +247,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **Control:** the farms-only model with the same cell data as inputs.
   - **Leakage:** as D-023.
   - **Before committing:** an EDA check that the wind over upwind ocean cells at t helps predict a node at t + 4…8 h, and whether the best distance grows with h. Run only after asking the user. If it shows nothing, the variant becomes future work.
+  - 2026-12-10: **go given by the user** for the upwind-ocean check; it runs after gold and before phase 7 (ROADMAP phase 4).
   - **Go/no-go:** unchanged (ROADMAP phase 7): only if the farms-only model works by then.
   - **Precedent named by the user:** Wang F. et al. (2022), a hierarchical directed graph with wind-speed and power nodes (not checked here).
 
@@ -265,6 +267,21 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - Leads between nodes imply 60–100 km/h, faster than the hub-height wind (`07` §3). *Inference:* the 850 hPa wind, which carries weather systems, may time edges better than the 100 m wind.
   - In the northeast, ERA5's hourly direction stays within a median 8° of SIGEL's (`06` §5). *Inference:* there, speed varies more than direction, so if hourly weather helps it will show in the soft form rather than the hard mask.
   - `07` §5: Rio Grande do Norte leads Ceará and Piauí. The forward-minus-reverse gain peaks at h = 6–7 for pairs 200–300 km apart (+0.033 R², 90% of 88 pairs); a weaker one (+0.012 R²) peaks at h = 15–18 for 400–500 km, about 28 km/h. Most of the shared variation arrives within a few hours.
+- 2026-12-09: **neighbouring groups** (`08_silver_eda` §16, train). Groups are conjuntos linked by plants, with no geographic criterion (D-007), so neighbours a few km apart stay separate nodes. Half of the 152 positioned groups have another within 10.5 km; 120 have one within 23.7 km, the distance the air moves in one hour at the median ERA5 100 m speed (6.6 m/s). Median r per pair, by distance (< 5 km, 10–20 km, 20–30 km, 50–100 km):
+  - ERA5 100 m speed: 0.9996, 0.993, 0.98, 0.91. Below about 20 km both nodes get the same weather.
+  - Capacity factor: 0.93, 0.87, 0.81, 0.61.
+  - Hourly change of capacity factor: 0.78, 0.58, 0.44, 0.17. Close pairs still differ locally (wakes, terrain, turbines, outages, curtailment per conjunto; *inference*), which ERA5 cannot resolve.
+  - **Limit to state in the paper** (extends D-003's): below the one-step distance, any upwind-to-downwind delay is shorter than the 1 h resolution, so the data cannot tell which way the edge should point. A wind-driven edge between two such groups gets its direction from their bearing, and its hour-to-hour flips carry no information. The weather systems behind `07`'s leads move at 60–100 km/h, so the one-step distance for them may be several times larger (*inference*).
+- 2026-12-09: **idea (the user's): undirected edges within a cluster.** Groups that share their weather at ERA5's resolution get a plain undirected edge, with no wind conditioning; wind-driven directed edges apply only beyond that distance.
+  - **Why:** for such pairs the direction is unobservable (above), while a neighbour's output is a strong second reading of the same wind (hourly-change r 0.6–0.8 below 10 km). An undirected edge keeps that information without hourly direction noise.
+  - **Pairs, not cluster labels:** clusters chain. Linking every pair closer than 23.7 km (single linkage) gives 53 components, the largest with 39 groups along the RN coast, so a partition into clusters would join groups 100 km apart. The rule is applied to each pair by distance.
+  - **Forms:**
+    - **Hard:** below a threshold d₀, an undirected edge in both directions with distance as its only edge feature; beyond d₀, the D-035 edge.
+    - **Soft:** within the wind-conditioned decay, the alignment term fades in with distance, e.g. cos θ weighted by `1 − exp(−d/d₀)`, so near pairs act undirected and far ones directed. The hard form is its limit. d₀ fixed or learned.
+  - **Choice of d₀:** the one-step distance (23.7 km), one ERA5 cell (0.25° ≈ 28 km), or learned. Fit and select on train and validation only (D-020).
+  - **Also applies to** the fixed prevailing-direction source (D-004): its 45° rule sets close pairs' direction by bearing in the same way.
+  - **Test:** in the ablation (D-037), hourly ERA5 with and without the within-cluster rule. *Hypothesis:* it helps the hard mask most, as the hard mask is the form that switches edges on and off by bearing.
+  - **Status:** idea, not decided; to settle in phase 7 with the forms above.
 - **Status:** proposed for phase 7; the choice between forms is made on validation.
 
 ### D-036 Path-consistent edges from back-trajectories
@@ -283,11 +300,13 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 `Proposed` · 2026-11-21
 - **Decision:** store each series once and slice windows by start index; never materialise windows in advance. If the gold tensors fit in GPU memory, keep them there and slice on the GPU.
 - **Why:** removes duplicate storage and the CPU data loader as a bottleneck.
+- 2026-12-10: **which origins** (decided by the user): training uses only origins with at least one valid target among horizons 1–12; evaluation keeps every origin and lets the masks decide what is scored.
 
 ### D-009 Precision picked from the detected GPU
 `Proposed` · 2026-11-21
 - **Decision:** bf16 autocast on L4/A100; fp16 autocast with a gradient scaler on T4. Select it from the detected GPU, never hard-code it.
 - **Why:** sessions may fall back to a T4, which has no bf16 support.
+- 2026-12-09: amendment proposed with D-015: **final runs refuse a GPU without bf16** (e.g. a T4) instead of falling back to fp16, so every final result is trained in the same precision whether it ran on Colab or the IME server (RTX A6000, bf16). Dev and tuning runs keep the fallback.
 
 ### D-010 `torch.compile` deferred
 `Proposed` · 2026-11-21
@@ -318,6 +337,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 ### D-012 Dev mode and tuning budget
 `Proposed` · 2026-11-21
 - **Decision:** a dev-mode config with a small subset (~20 nodes × 1 year) for fast iteration and smoke tests. Tune hyperparameters on one fold with early stopping (ASHA/Hyperband). Run all folds × seeds only for final results.
+- 2026-12-10: **dev subset** (agreed with the user): about 20 northeast groups from Rio Grande do Norte into Ceará, so it holds upwind–downwind pairs 100–300 km apart (`07` §5, `09` §6), over the last train year (2023-11 → 2024-10, the most curtailed one). Purpose: smoke tests and debugging, including a check that reversing the edge directions costs accuracy there (if nothing changes, the edges are not wired in). No design choice is made on it. The group list is fixed in phase 5.
 
 ### D-013 Running experiments on Colab
 `Proposed` · 2026-11-21
@@ -332,12 +352,22 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 `Proposed` · 2026-11-21
 - **Decision:** run the data pipeline where RAM is largest and the disk persists (probably the local machine). Train on Colab, reading the gold layer from Drive.
 - **Requires:** a compact gold layer (fp16, only the variables used) because of the 15 GB Drive limit.
+- 2026-12-09: training is split between Colab and the IME server (D-015). On the server the gold layer is copied to `/var/fasttmp` (local SSD; the network home must not be used for program I/O) and checkpoints go to the home directory.
 
 ### D-015 Experiment compute budget
-`Open` · 2026-11-21
+`Proposed` · 2026-12-09 (opened 2026-11-21; pending the IME admins' answers)
 - **Question:** the number of ablations × seeds × folds the compute allows.
 - **Where:** to be set in ROADMAP.md (phase 2). D-012, D-013 and D-021 depend on it.
 - 2026-12-05: **deferred by the user.** Current means: Colab Pro (basic tier) on an L4. The user is checking whether training can run on the university's server, which would change the budget a lot; decide once that is known. D-021's seed count and D-037's core steps wait with it.
+- 2026-12-09: **university server found** (IME wiki `servicos:processamento`, read 2026-12-09). brucutuvii: Threadripper PRO 7955WX, 440 GB RAM, 2× RTX A6000 (48 GB each per NVIDIA's spec; the wiki doesn't say). brucutuvi: 2× Xeon Gold 6148, 512 GB RAM, Tesla V100 (count and memory not stated). Rules: one GPU per user, a process may be killed after 168 h or if it uses all of a GPU, per-user CPU/RAM limits (numbers not given), no job scheduler (shared on an honour basis), data I/O on `/var/tmp` or `/var/fasttmp` (SSD), never the network home. Access: SSH authorization requested from `admin@ime.usp.br`, via `shell.ime.usp.br`. Unknown, asked of the admins: several processes on one GPU, `/var/fasttmp` space and cleaning, internet access (uv/pip, S3, W&B), driver/CUDA version.
+- 2026-12-09: **proposal** (agreed with the user, pending the admins' answers):
+  - **What binds:** phase 8's single week (Jan 11–17), not money. Final runs: core 12 configurations × 3 seeds = 36 runs (ladder 1, 2, 4, 6, 7; D-026; 3 GNN baselines; the D-023 lag of 6, 7 and D-026); full 15 × 5 = 75 (adds ladder 3, 5 and the lag of 5).
+  - **Capacity** (*estimates*): Colab Pro basic ≈ 50–60 L4-hours a month (from memory of Colab's pricing, not checked); the server ≈ 168 A6000-hours a week. The core plan needs ≤ ~1.5 h per run on Colab alone, ≤ ~4.5 h on one A6000 run sequentially.
+  - **Rule:** the phase-5 smoke test measures one full-data run. If the full plan fits in 5 days, run it; otherwise the core plan with D-021's extra seeds where a gap is within the seed spread. Two days are kept in reserve for killed runs or a busy GPU.
+  - **Split by comparison, not by cost:** runs compared directly share hardware. The IME server runs the whole ladder (D-037), its controls (D-026, the D-023 lag runs) and all their seeds, plus tuning of the proposed model. Colab runs development, dev-mode smoke tests, baseline tuning and the final runs of the GNN baselines (D-025). Phase 9 evaluates every checkpoint on test once, in one place. **Why:** the ladder's paired gaps may be small (D-004: 7% of northeast edge-hours differ), so precision or kernel differences must not enter them; the baseline comparison expects larger gaps. Colab adds few GPU-hours, but keeps the baselines from queueing behind the ladder in phase 8.
+  - **Requires:** final runs refuse a GPU without bf16 (D-009 amendment); final runs record the git commit and a gold-layer fingerprint (D-011), and evaluation refuses a checkpoint whose fingerprint differs; one W&B project for both machines (`wandb sync` afterwards if the server has no internet); resumable, skippable runs (D-013).
+  - **Check (phase 6):** one baseline configuration × 3 seeds on both machines; the gap between machines must be small against the seed spread, or the baselines' final runs move to the server too.
+  - **D-014 on the server:** the gold layer is copied to `/var/fasttmp`, checkpoints and run records go to the home directory; Drive is not needed there.
 
 ### D-029 Optional run logs by step
 `Decided` · 2026-11-24
@@ -369,6 +399,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - 2026-11-27: finding (bronze EDA): curtailment grew from 1.0% of node half-hours in 2021 (Oct–Dec) to 1.5% (2022), 9.0% (2023), 24.1% (2024), 41.3% (2025) and 40.0% (2026 to date); estimated energy lost went from 0.15% to about 20%. Validation and test are far more curtailed than train. Status unchanged; revisit with `04_curtailment`.
 - 2026-11-27: `04_curtailment`: the splits also differ in *why* output is limited: reliability limits (CNF) dominate train (58% of limited half-hours), energy limits (ENE, in daylight) dominate test (65%). Status unchanged; whether this needs a different split depends on D-022.
 - 2026-12-04: kept by the user after `04_curtailment` and D-022. With available power as the target, the target means the same in every split; what still shifts is the past curtailment flag (10.1% of train half-hours, 41.0% of test) and which hours the main score uses (test daylight under-represented). The shift is reported, with metrics by hour of day. Rejected: an earlier test year (shrinks train to about two years and tests a past regime) and random or blocked splits (neighbouring hours leak between splits). Rolling origins within the test year stay optional (D-021).
+- 2026-12-10: **boundaries** (decided by the user): a training sample whose forecast targets fall in validation is dropped, and likewise a validation sample whose targets fall in test. Inputs may reach back across a boundary (past data). Cost: 12 h of origins per boundary.
 
 ### D-021 Folds and seeds
 `Decided` · 2026-12-05 (proposed 2026-11-21; seed count may rise with D-015)
@@ -399,6 +430,8 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **Check:** training on the estimate should not raise error on measured, uncurtailed test hours; compare with the plain mask.
 - 2026-12-06: **hourly rule and unknown hours** (decided by the user, D-038). A limited hour's training value is the larger of the published output and the mean of its half-hours (estimate on limited ones, measured output on the other); null if a limited half-hour lacks valid wind. Node-hours with no curtailment record (1.2%) are unknown: neither target is scored.
 - 2026-12-07: counted at the group level (D-038): the main score covers 83.8% of active group-hours in train, 57.9% in validation and 55.2% in test; the training target is null on 10.5%, 9.6% and 4.4%. Open: 746 group-hours whose training target exceeds capacity (the estimate above installed capacity).
+- 2026-12-10: **metrics by season** (decided by the user, `08_silver_eda` §8): results are also reported per meteorological season (DJF, MAM, JJA, SON), as they are by hour of day. Curtailment is seasonal (northeast limits peak in Jul–Oct), so the main score keeps fewer windy-month hours and, within a month, the calmer ones; a single overall score is weighted toward calm months. Seasons rather than months keep enough hours per cell for the Diebold–Mariano tests (D-021).
+- 2026-12-10: **model selection** (decided by the user): early stopping uses the training-target loss on validation (the loss being optimized, on ~90% of validation hours); design choices in phase 7 are compared on the main score, with the training-target score as a check. Why: the main score covers ~58% of validation, mostly at night (`08_silver_eda` §8), so it is too sparse and noisy to stop on.
 - 2026-12-04: **horizon** (decided by the user, before any model result). Main band 4–8 h; results reported for 1–12 h, which costs nothing since the model forecasts all horizons at once. Below about 4 h persistence leaves little to gain; 4–8 h is intraday. Headline: skill against persistence with the daily cycle added back (`CF(t) − mean(t) + mean(t + h)`, means per node, month and hour, fitted on train), the best simple forecast at 4–8 h (`07` §1), averaged over 4–8 h. No weather forecasts as inputs: day-ahead is out of scope.
   - **Evidence:** `07_spatiotemporal_structure` §4 (train, best node chosen on the first half and scored on the second): beyond a node's own anomaly at t, the best upstream node's anomaly at t adds a median 0.03 R² at 4–10 h, about 5% of the variance the node's own history leaves (own R² 0.45 at 4 h, 0.24 at 8 h). The best upstream node beats the best downstream one at 74–75% of 68 nodes at 2–4 h, 68–71% at 5–8 h and 60–62% at 9–12 h (50% if direction did not matter). It stays about 100 km away instead of moving farther as h grows, so the signal at 4–8 h is not plain advection from far upstream (*inference*). Single best node, linear, static SIGEL direction: a graph combining many nodes may gain more (not tested).
 - 2026-12-04: Proposed → Decided (horizon, metrics and curtailed steps).
@@ -455,6 +488,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   6. hourly ERA5, soft features with wind-conditioned decay (D-035);
   7. plus weather nodes, with cells chosen by back-trajectories (D-019, D-036).
 - **Controls:** weather as node features (D-026); a GNN with a learned adjacency (D-025); ERA5 lagged by the assimilation window (D-023).
+- 2026-12-09: candidate variant of steps 5–6: undirected edges between groups closer than d₀ (D-035, idea, not decided).
 - **Core vs optional:** proposed core 1, 2, 4, 6 and 7; optional 3 and 5. The compute budget decides (D-015): each step runs with every seed (D-021).
 - **Report by region** (northeast vs South): the trade winds keep the northeast's graph nearly static, while fronts make the South's vary (the user's hypothesis, confirmed by `06` §6: the hourly edge differs from the fixed one in 7% of edge-hours in the northeast and 33% in the South). A pooled score is dominated by the northeast (93% of nodes), where steps 4 and 5 will be close. The South has 13 nodes, so its result is noisy.
 - **Scope (*inference*):** steps 6 and 7 are new model code in phase 7, which ends on Jan 10 (ROADMAP). If time runs short, 7 is the first to go, as D-019 already is.

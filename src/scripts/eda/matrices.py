@@ -29,7 +29,7 @@ HOUR = timedelta(hours=1)
 STUCK_MIN_HOURS = 3
 RATED_SHARE = 0.95
 OUTAGE_MIN_HOURS = 24
-CF_MAX = 1.02
+MAX_CAPACITY_FACTOR = 1.02
 
 
 def masked_capacity_factor(
@@ -38,9 +38,9 @@ def masked_capacity_factor(
     """Hourly capacity factor per ONS node in ``[start, end)``, with a ``masked`` flag.
 
     Times are ONS naive Brasília time. Masked: curtailed hours, stuck runs, outage
-    zero runs, capacity factors outside [0, CF_MAX] and missing values. Columns
-    include ``id_ons``, ``din_instante``, ``cf``, ``masked`` and the collector
-    coordinates.
+    zero runs, capacity factors outside [0, MAX_CAPACITY_FACTOR] and missing
+    values. Columns include ``id_ons``, ``din_instante``, ``capacity_factor``,
+    ``masked`` and the collector coordinates.
     """
     in_period = pl.col(TIME).is_between(start, end, closed="left")
     columns = [
@@ -99,30 +99,33 @@ def masked_capacity_factor(
         fc.collect(engine="streaming")
         .join(limited, on=["id_ons", TIME], how="left")
         .join(run_flags, on=["id_ons", TIME], how="left")
-        .with_columns((pl.col(GEN) / pl.col(CAP)).alias("cf"))
+        .with_columns((pl.col(GEN) / pl.col(CAP)).alias("capacity_factor"))
         .with_columns(
             (
                 pl.col("curtailed").fill_null(False)
                 | (
                     pl.col("run_value").is_not_null()
-                    & ((pl.col("run_value") == 0) | (pl.col("cf") < RATED_SHARE))
+                    & (
+                        (pl.col("run_value") == 0)
+                        | (pl.col("capacity_factor") < RATED_SHARE)
+                    )
                 )
-                | ~pl.col("cf").is_between(0, CF_MAX)
-                | pl.col("cf").is_null()
+                | ~pl.col("capacity_factor").is_between(0, MAX_CAPACITY_FACTOR)
+                | pl.col("capacity_factor").is_null()
             ).alias("masked")
         )
     )
 
 
 def usable_nodes(
-    cf: pl.DataFrame, hours: int, min_share: float
+    capacity_factor: pl.DataFrame, hours: int, min_share: float
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     """``(all nodes, kept nodes)`` with usable hours and latest collector position.
 
     Kept: at least ``min_share`` of ``hours`` unmasked and a known position.
     """
     usable = (
-        cf.sort("id_ons", TIME)
+        capacity_factor.sort("id_ons", TIME)
         .group_by("id_ons", maintain_order=True)
         .agg(
             (~pl.col("masked")).sum().alias("usable_hours"),

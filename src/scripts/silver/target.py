@@ -99,6 +99,13 @@ def half_hour_months(shared: None, config: SilverConfig) -> list[Window]:
     return month_windows(config, HALF_HOUR)
 
 
+def valid_wind_reading(config: SilverConfig) -> pl.Expr:
+    """A plant-detail wind reading (m/s) that may be used: ONS's validity flag says
+    valid (``flg_dadoventoinvalido == 0``) and the value is physically plausible."""
+    valid_flag = (pl.col("flg_dadoventoinvalido") == 0).fill_null(False)
+    return valid_flag & (pl.col("val_ventoverificado") <= config.max_plausible_wind_ms)
+
+
 def build_ons_node_halfhour(
     window: Window, shared: None, reader: Reader, config: SilverConfig
 ) -> Built:
@@ -143,9 +150,7 @@ def build_ons_node_halfhour(
     )
 
     valid_flag = (pl.col("flg_dadoventoinvalido") == 0).fill_null(False)
-    wind_ok = valid_flag & (
-        pl.col("val_ventoverificado") <= config.max_plausible_wind_ms
-    )
+    wind_ok = valid_wind_reading(config)
     wind = (
         reader.bronze(
             DETAIL,
@@ -497,19 +502,19 @@ def build_node_hour(
     comes back. Targets may look ahead, so for them a member is expected over its
     whole span and a gap inside it blocks scoring. Columns:
 
-    - ``cf``: input capacity factor, output over capacity of the members whose value
-      passes the causal rules (``input_valid``); null if none does.
+    - ``input_capacity_factor``: output over capacity of the members whose
+      value passes the causal rules (``input_valid``); null if none does.
     - ``share_present``: their share of the capacity of the members that published
       a row at that hour (D-018). A D-032 mask lowers it; a member with no row
       does not.
     - ``limited_share``: share of the same capacity under a limit, averaged over
       the hour's half-hours; unknown curtailment counts as 0 (D-018, D-038).
-    - ``target_cf``: the main score's target (D-022): measured capacity factor,
-      only when every expected member is present, passes D-032 and is known to be
-      unlimited.
-    - ``target_cf_train``: the training target and the second score's (D-022):
-      ONS's estimate on limited hours, only when every expected member is present,
-      passes D-032 and has a training value.
+    - ``target_capacity_factor``: the main score's target (D-022): measured
+      capacity factor, only when every expected member is present, passes D-032
+      and is known to be unlimited.
+    - ``target_capacity_factor_train``: the training target and the second
+      score's (D-022): ONS's estimate on limited hours, only when every expected
+      member is present, passes D-032 and has a training value.
     - ``members_expected`` (span), ``members_published`` (row at the hour),
       ``members_valid`` (passes the causal rules): counts behind the above.
     """
@@ -551,7 +556,7 @@ def build_node_hour(
         valid.sum().cast(pl.UInt32).alias("members_valid"),
         _ratio(
             pl.col("generation_mw").filter(valid).sum(), capacity.filter(valid).sum()
-        ).alias("cf"),
+        ).alias("input_capacity_factor"),
         _ratio(capacity.filter(valid).sum(), published_capacity).alias("share_present"),
         _ratio(
             (capacity * pl.col("limited_halfhours").fill_null(0))
@@ -562,10 +567,10 @@ def build_node_hour(
         ).alias("limited_share"),
         pl.when(complete & unlimited)
         .then(pl.col("generation_mw").sum() / expected)
-        .alias("target_cf"),
+        .alias("target_capacity_factor"),
         pl.when(complete & trainable)
         .then(pl.col("train_generation_mw").sum() / expected)
-        .alias("target_cf_train"),
+        .alias("target_capacity_factor_train"),
     )
 
     frame = (
@@ -584,9 +589,11 @@ def build_node_hour(
     counts = {
         "group_hours": frame.height,
         "without_members": int((frame["members_expected"] == 0).sum()),
-        "cf_null": frame["cf"].null_count(),
-        "target_cf_null": frame["target_cf"].null_count(),
-        "target_cf_train_null": frame["target_cf_train"].null_count(),
+        "input_capacity_factor_null": frame["input_capacity_factor"].null_count(),
+        "target_capacity_factor_null": frame["target_capacity_factor"].null_count(),
+        "target_capacity_factor_train_null": frame[
+            "target_capacity_factor_train"
+        ].null_count(),
     }
     return Built(frame, counts)
 

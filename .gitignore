@@ -27,3 +27,9 @@ src/logs/
 
 # Personal notes, not part of the project record.
 src/docs/personal/
+
+# Local secrets (server credentials).
+.env
+
+# Personal overrides of the shared Claude settings (.claude/settings.json stays committed).
+.claude/settings.local.json

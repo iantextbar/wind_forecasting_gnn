@@ -59,12 +59,16 @@ def _windows(t: int, k: int) -> tuple[slice, slice]:
     return (slice(0, t - k), slice(k, t)) if k >= 0 else (slice(-k, t), slice(0, t + k))
 
 
-def lagged_correlations(x: np.ndarray, max_lag: int) -> np.ndarray:
+def lagged_correlations(
+    x: np.ndarray, max_lag: int, source_hours: np.ndarray | None = None
+) -> np.ndarray:
     """Correlation of node i at t with node j at t + k, for k in −max_lag…max_lag.
 
     Args:
         x: ``[T, N]`` hourly values, NaN where masked.
         max_lag: largest lag in steps.
+        source_hours: optional ``[T]`` bool; only hours t where it is true count
+            (a regime known at t, e.g. strong wind), whatever holds at t + k.
 
     Returns:
         ``[2·max_lag + 1, N, N]``; entry ``[k + max_lag, i, j]`` is the Pearson
@@ -73,11 +77,17 @@ def lagged_correlations(x: np.ndarray, max_lag: int) -> np.ndarray:
     """
     c, m = _prepare(x)
     t = x.shape[0]
+    # _pearson needs values zeroed wherever their mask is 0.
+    if source_hours is None:
+        cs, ms = c, m
+    else:
+        keep = source_hours.astype(np.float64)[:, None]
+        cs, ms = c * keep, m * keep
     out = np.empty((2 * max_lag + 1, x.shape[1], x.shape[1]))
 
     for k in range(-max_lag, max_lag + 1):
         a, b = _windows(t, k)
-        out[k + max_lag] = _pearson(c[a], m[a], c[b], m[b], outer=True)
+        out[k + max_lag] = _pearson(cs[a], ms[a], c[b], m[b], outer=True)
 
     return out
 

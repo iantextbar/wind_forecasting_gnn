@@ -16,7 +16,7 @@ UTC_TIME = {"dtype_kwargs": {"time_zone": "UTC", "time_unit": "us"}}
 
 # Capacity factors of input values: D-032's causal rule removes output above
 # capacity by more than the 2% slack, so inputs stay below this.
-MAX_INPUT_CF = 1.02 + 1e-9
+MAX_INPUT_CAPACITY_FACTOR = 1.02 + 1e-9
 
 
 class _Strict:
@@ -134,13 +134,15 @@ class NodeHour(pa.DataFrameModel):
     members_expected: pl.UInt32
     members_published: pl.UInt32
     members_valid: pl.UInt32
-    cf: pl.Float64 = pa.Field(nullable=True, ge=0, le=MAX_INPUT_CF)
+    input_capacity_factor: pl.Float64 = pa.Field(
+        nullable=True, ge=0, le=MAX_INPUT_CAPACITY_FACTOR
+    )
     share_present: pl.Float64 = pa.Field(nullable=True, ge=0, le=1 + 1e-9)
     limited_share: pl.Float64 = pa.Field(nullable=True, ge=0, le=1 + 1e-9)
     # Not bounded above: D-032 keeps output above the current capacity when a
     # later capacity explains it (325 ONS-node hours in the EDA).
-    target_cf: pl.Float64 = pa.Field(nullable=True, ge=0)
-    target_cf_train: pl.Float64 = pa.Field(nullable=True, ge=0)
+    target_capacity_factor: pl.Float64 = pa.Field(nullable=True, ge=0)
+    target_capacity_factor_train: pl.Float64 = pa.Field(nullable=True, ge=0)
 
     class Config(_Strict):
         pass

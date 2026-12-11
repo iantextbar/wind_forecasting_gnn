@@ -8,19 +8,23 @@ Phases from data to paper. Each phase has a target window, a status and exit cri
 - **Weather and other features** are prepared in every data phase (1–5) alongside the ONS data. Node features are not all decided yet.
 
 ## Current position
-*Updated 2026-12-07.*
+*Updated 2026-12-11.*
 
-Phase 1 is done except the ONS download-date manifest. Bronze exists for 19 sources (D-028), ERA5 included since 2026-12-03; the ONS, SIGEL and INMET code is merged into `main` (PRs #1 and #2).
+**Phase 4 (silver EDA) is done** on branch `silver_eda`: notebooks `08`–`15`, findings in phase 4 below. **Next: gold (phase 5) on a new branch.** The gold design discussed so far, what is decided and what waits for the user, is under phase 5.
 
-Phase 2 is in progress on branch `bronze_eda`. The EDA is organized by question (D-031): notebooks in `src/notebooks/`, code in `scripts.eda`, figures in `src/data/figures/`, per-source profiles from `python -m scripts.eda.profile`. Done: `01_time_conventions` (ONS timestamps are Brasília legal time and label the interval start, D-030 decided) `02_node_definition` (nodes are stable groups of ONS nodes, D-007 decided) `04_curtailment` (a mask would remove 43% of test node-hours, mostly in daylight; options for D-022 recorded) `03_target_quality` (cleaning rules masking 1.7–4.5% of node-hours, D-032 decided) and `05_inmet` (few usable stations near the farms, leaning no-go for D-019; INMET time convention and rules, D-033 proposed; ONS clock confirmed for 2021–2026) and `07_spatiotemporal_structure` (train only: leaders sit upwind of followers in 74–92% of node pairs, supporting directed weather edges).
+*Previous update (2026-12-08):*
+
+**Phase 4 (silver EDA) starts on branch `silver_eda`.** Phases 1–3 are merged into `main` (PRs #1–#4): bronze for 19 sources, the bronze EDA with its decisions, and silver. Two items stay open from earlier phases, neither blocking: the ONS download-date manifest (phase 1) and the compute budget D-015 (phase 2; proposed 2026-12-09, waits on the IME admins' answers about the server). Next after the silver EDA: the paper-claim questions deferred until after silver (D-035–D-037, the D-019 upwind-ocean check), then gold.
+
+**Schedule:** about one day behind the targets (silver finished Dec 7, one day past its window). The silver EDA's window (Dec 7–9) overlaps gold's (Dec 7–13), so gold starts as soon as the silver EDA's exit criteria are met.
+
+Phase 2 (done except D-015, merged in PR #3, 2026-12-05). The EDA is organized by question (D-031): notebooks in `src/notebooks/`, code in `scripts.eda`, figures in `src/data/figures/`, per-source profiles from `python -m scripts.eda.profile`. Done: `01_time_conventions` (ONS timestamps are Brasília legal time and label the interval start, D-030 decided) `02_node_definition` (nodes are stable groups of ONS nodes, D-007 decided) `04_curtailment` (a mask would remove 43% of test node-hours, mostly in daylight; options for D-022 recorded) `03_target_quality` (cleaning rules masking 1.7–4.5% of node-hours, D-032 decided) and `05_inmet` (few usable stations near the farms, leaning no-go for D-019; INMET time convention and rules, D-033 proposed; ONS clock confirmed for 2021–2026) and `07_spatiotemporal_structure` (train only: leaders sit upwind of followers in 74–92% of node pairs, supporting directed weather edges).
 
 `06_era5` (ERA5 covers every node and its clock checks out; bilinear and nearest cell nearly equal; leads follow the hourly direction weakly; D-034 decided) is also done.
 
-**Open questions for the user** (to review together): none from the review sheet except D-015 (deferred until the user knows whether the university's server is available), in [EDA_DECISION_REVIEW.md](EDA_DECISION_REVIEW.md); every other item, including D-003, D-006 and D-021, is decided (2026-12-05). Proposed from the user's edge ideas (2026-12-05): D-035 (how edges use the wind), D-036 (back-trajectories), D-037 (the edge-source ablation). Pending the user's go: the upwind-ocean check for D-019. Deferred by the user until after silver (2026-12-05): how the paper shows the hourly-weather claim given `06` §6, D-037's core steps, D-035/D-036.
+**Open questions for the user** (to review together): none from the review sheet except D-015 (proposed 2026-12-09: ladder on the IME server, GNN baselines on Colab, plan size set by the phase-5 run time; waits on the IME admins), in [EDA_DECISION_REVIEW.md](EDA_DECISION_REVIEW.md); every other item, including D-003, D-006 and D-021, is decided (2026-12-05). Proposed from the user's edge ideas (2026-12-05): D-035 (how edges use the wind), D-036 (back-trajectories), D-037 (the edge-source ablation). Pending the user's go: the upwind-ocean check for D-019. Deferred by the user until after silver (2026-12-05): how the paper shows the hourly-weather claim given `06` §6, D-037's core steps, D-035/D-036.
 
-**Silver (phase 3) is built** on branch `silver` (D-038): eight tables from `uv run python -m scripts.silver`, 2.5 min under the memory cap, with pandera contracts, a no-leakage test (inputs unchanged when later data is removed) and timezone tests; 208 tests pass.
-
-D-038's open points are settled (input shares count published members only; targets above capacity kept). **Next session:** the silver EDA (phase 4). D-015 waits on the university's server; the paper-claim questions (D-035–D-037, the D-019 check) are next after silver.
+**Silver (phase 3) is done** and merged (PR #4, D-038): eight tables from `uv run python -m scripts.silver`, 2.5 min under the memory cap, with pandera contracts, a no-leakage test (inputs unchanged when later data is removed) and timezone tests; 208 tests pass. D-038's open points are settled (input shares count published members only; targets above capacity kept).
 
 **Plan change (2026-11-24):** the weather data arrives later than phase 1 planned. Instead of waiting, the ONS + SIGEL stream (capacity factor, curtailment, registries, turbines) goes ahead through phases 2 and 3: bronze EDA, data decisions, silver. ERA5 and INMET join each phase when they arrive, so their work is the remaining half rather than the whole.
 
@@ -31,7 +35,7 @@ D-038's open points are settled (input shares count published members only; targ
 | 1 | Bronze layer | Nov 23 – Nov 29 | `In progress` |
 | 2 | Bronze EDA and data decisions | Nov 25 – Dec 3 (ONS + SIGEL first) | `In progress` |
 | 3 | Silver layer | Nov 28 – Dec 6 (ONS + SIGEL first) | `Done` |
-| 4 | Silver EDA | Dec 7 – Dec 9 | `Not started` |
+| 4 | Silver EDA | Dec 7 – Dec 9 | `In progress` |
 | 5 | Gold layer and infrastructure | Dec 7 – Dec 13 | `Not started` |
 | 6 | Baselines | Dec 14 – Dec 20 | `Not started` |
 | 7 | Proposed model (iterated on validation) | Dec 21 – Jan 10 | `Not started` |
@@ -63,6 +67,7 @@ Start drafting the related-work, data and method sections in December, alongside
   - the ERA5 leakage choice (D-023)
   - evaluation protocol confirmed: folds and seeds (D-021), horizon and metrics (D-022), compute budget (D-015)
 - **Status of the exit criteria (2026-12-05):** all recorded except the compute budget (D-015), which waits on whether the university's server is available. Silver does not depend on it, so phase 3 starts.
+- 2026-12-09: D-015 proposed (IME server brucutuvii with one RTX A6000 for the ladder, Colab for the GNN baselines); SSH access requested, waiting on the admins' answers.
 - **Inputs found while building bronze (2026-11-24)**, all kept in bronze and counted in each source's `_bronze_meta.json`:
   - `fator_capacidade`: no duplicate `(id_ons, din_instante)`; empty strings read as null in `val_capacidadeinstalada` (66,118), `val_geracaoverificada` (1,656), `val_fatorcapacidade` (1,056) and `val_geracaoprogramada` (619,836). Since 2021-10 there are 204 wind nodes, most of them conjuntos with `ceg` = `"-"`.
   - repeated keys: `detalhamento_usina` 37,058 rows on `(id_ons, din_instante)`; `geracao_usina_horaria` 565,152 (the key may be wrong for old years); `intra_semihora` 50; `cadastro_modalidade_usina` 88 on `ceg`.
@@ -97,10 +102,46 @@ Start drafting the related-work, data and method sections in December, alongside
 ### 3. Silver layer
 - **Work:** cleaned, validated, time-aligned data and features (D-001), following the phase-2 decisions.
 - **Exit criteria:** silver exists; pandera checks pass at the bronze → silver boundary; the no-leakage and timezone tests pass.
-- **Progress (2026-12-07):** every exit criterion is met (D-038): tables `node_members`, `plants`, `turbines`, `nodes`, `ons_node_halfhour`, `ons_node_hour`, `node_hour`, `node_weather_hour`; D-032's numbers reproduced; ERA5 aligned with measured wind. Open points settled the same day. Not yet committed. One day past the target window (Dec 6).
+- **Progress (2026-12-07):** every exit criterion is met (D-038): tables `node_members`, `plants`, `turbines`, `nodes`, `ons_node_halfhour`, `ons_node_hour`, `node_hour`, `node_weather_hour`; D-032's numbers reproduced; ERA5 aligned with measured wind. Open points settled the same day. One day past the target window (Dec 6). Merged into `main` (PR #4).
 
 ### 4. Silver EDA
 - **Exit criteria:** descriptive statistics and the paper's data figures: a map of the plants, capacity-factor distributions, wind roses, how often curtailment happens.
+- **Progress (2026-12-08):** started on branch `silver_eda`; questions being chosen with the user.
+- **Done (2026-12-10):** `08_silver_eda` (silver checks, the paper's data figures, train-only questions 10–16) and `09_silver_spatial_decay` (train only: how shared variation fades with distance, evidence for D-035's kernel).
+- **Questions not yet asked (2026-12-10).** Train only where the answer shapes the model (D-031).
+  - **Individual nodes:**
+    - Commissioning ramp-up: does a group's capacity factor sag for weeks after a capacity step (capacity registered before every turbine runs)?
+    - Level shifts: is each group's power curve stable across its capacity steps, or does a plant joining change how the group responds to the same wind?
+    - Partial outages that D-032 misses: long stretches well below the group's own power curve without reaching zero (power-curve residuals per group and month).
+    - Misplaced groups: which groups correlate with their neighbours much less than `09`'s decay curve predicts? Start with the 8 positioned from collector coordinates.
+    - Groups without a SIGEL direction (7, e.g. `CEEMAU`, `CJU_RSVIA3`): can ERA5's train-mean direction stand in for the fixed-direction edges (D-004)? `06` compared the two per ONS node, not per group.
+    - Night against day: does the ERA5-to-output relation change between night and day (a night-time low-level jet)?
+    - **Plant-level wind check, terrain or faulty sensor** (`08` §4 recommendation): compare each plant's measured wind with its own output (plant detail). Measured wind that tracks output while ERA5 does not is a site effect and stays valid; wind that tracks neither marks a faulty sensor. Decide afterwards whether a silver rule (D-032/D-038) is needed or the few plants can be listed; either way before gold freezes the training target, since measured wind drives ONS's estimate and D-032's zero-output rule.
+  - **Interactions between nodes:**
+    - Many sources at once: a regularised regression on all upwind groups at 4 and 8 h, a ceiling for what any graph can add, and how many neighbours it takes.
+    - Hourly direction: does a source's gain depend on the hourly ERA5 alignment beyond the fixed SIGEL direction, especially where they disagree? (the hourly-weather claim deferred until after silver)
+    - The South: `09` covers the northeast only; a descriptive answer for the 13 southern groups.
+    - Shared curtailment: do limits hit groups together by grid area rather than weather? A graph could learn to spread curtailment instead of wind.
+    - Upwind gain on the real inputs: does `09`'s gain survive with curtailed output plus `limited_share` as inputs instead of the training target?
+    - 850 hPa: do the context grid's 850 hPa winds explain `09`'s delays (≈ 2.5× the 100 m speed) better? If so, silver needs a per-group 850 hPa table.
+    - Ramps: do upwind sources help more during ramps than on average?
+    - Simultaneous input gaps: are input gaps independent across groups, or do publication outages hit many at once?
+  - **Gold:**
+    - Short train history: 5 usable groups have no train hours, 8 fewer than 12 months, 10 between 12 and 24. Fallback for climatologies, scalers and the headline baseline, and whether those groups are scored.
+    - Targets across split boundaries: training origins in the last 12 h before validation have targets inside it (and likewise validation → test).
+    - Three kinds of missing: a group that does not exist yet (excluded from attention), no data, and a value masked by D-032 share one null in silver.
+    - The model-selection metric for early stopping and tuning (main score covers ~58% of validation, mostly at night).
+    - Curtailment reason (CNF vs ENE) as an input, if limits persist differently by reason on train.
+    - Origins without any scoreable target at any horizon: index only origins with at least one.
+    - Dev-mode subset (D-012): a spatial cluster with upwind–downwind pairs 100–300 km apart.
+  - **Upwind-ocean check (D-019):** go given by the user (2026-12-10), to run after gold and before phase 7.
+- **Answered (2026-12-11), train only, notebooks `10`–`15`.** Every item below is a proposal waiting for the user; none is recorded as a decision.
+  - `10_node_behaviour`: **commissioning ramp-up** is a target defect D-032 misses: 91% of newly registered capacity produces nothing in weeks 0–3, 49% in weeks 8–11, ~0 from week 26 (5.5% of train target hours, 39 groups). Proposed: a target mask after large capacity steps (D-032/D-038). No level shifts once the ramp-up is removed. Long low-output runs outside the ramp-up: 1.2% of train hours (optional mask). Northeast output is higher at night at the same ERA5 speed (proposed: local hour for D-026 and D-035).
+  - `11_plant_wind_check`: the terrain explanation holds; measured wind explains each plant's own output far better than ERA5 (median R² 0.87 vs 0.59). Only 4 faulty sensors in train (`BAEJAB`, `MAEDS2`, `PEEPF2`, `PISR03`), touching 1.1% of limited hours with a training value. Proposed: a short documented list of plant-months with invalid wind, plus a constant-reading check (D-032/D-038). Owner-sourced wind grows in validation and test: check before the test evaluation.
+  - `12_positions_and_directions`: no group looks misplaced; the 7 outliers are noisy nodes (poor power curves). Proposed: ERA5's train-mean direction for the 7 groups without a SIGEL direction (D-004); in the South neither stand-in is reliable.
+  - `13_graph_ceiling`: a linear model on all sources adds a median R² 0.062 (4 h) / 0.074 (8 h) over own history, ~6× one source; 20 nearest sources give 75–85% of it; with the real (curtailed) inputs about 0.04. Sources help most on ramps. Proposed: ~20+ neighbours or the whole region with learned weights, direction as a weight not a hard mask (D-035/D-037); a ramp-hour metric (D-022).
+  - `14_hourly_direction`: in the northeast the hourly direction adds nothing over SIGEL; influence follows the usual trade-wind path. In the South signals move south-west to north-east with fronts, against SIGEL (13 nodes: descriptive only). 850 hPa does not explain the delays: no 850 hPa table. Proposed: rest the hourly-weather claim on speed, the South and weather nodes (D-035/D-037).
+  - `15_shared_curtailment_and_gaps`: curtailment is largely grid-wide (66% of limited group-hours fall in hours with over half the groups limited), so a graph could spread it. Proposed: also score each ladder step on origins without nearby limits, and give edges the source's `limited_share`. The reason changes how long a limit lasts (CNF persists, ENE does not): proposed as three past-only input channels (D-018/D-038). Input gaps cluster but no global outage indicator is needed.
 
 ### 5. Gold layer and infrastructure
 - **Exit criteria:**
@@ -112,6 +153,19 @@ Start drafting the related-work, data and method sections in December, alongside
   - dev mode (D-012)
   - run logging (D-011) and skippable runs (D-013)
   - a smoke test running end to end in dev mode
+- **Design discussed with the user (2026-12-10/11), before any gold code.** Decided entries are in DECISIONS.md; the rest waits for the user.
+  - **Decided:** drop samples whose targets cross a split boundary (D-020); train only on origins with at least one valid target in 1–12 h, evaluate every origin (D-008); early stopping on the training-target loss, design choices on the main score (D-022); metrics also by season (D-022); dev subset of ~20 groups from RN into CE over the last train year (D-012).
+  - **Proposed: gold is fold-agnostic.** One hourly time axis over the whole study period with the split dates as metadata; nothing fitted stored in the arrays (scalers, climatologies and the regional fallback are computed by the loader from the run's training range, extending D-001); sample indexes built at run start from the masks and the run's ranges (D-008). Then the refit-or-rolling choice below does not block gold.
+  - **Proposed: masks.** A per-group "exists" mask from `members_expected > 0`, so attention and messages ignore groups not yet built. Missing inputs filled with 0, with `share_present` as the missing signal (it is 0 exactly where `input_capacity_factor` is null, `15` Q3); no separate flag and no global outage indicator.
+  - **Proposed: precision.** Gold is ~0.2 GB in float32 (152 groups × 44,568 h × ~8 channels), so D-014's fp16 is unnecessary; keep float32, at least for targets.
+  - **To confirm:** D-002 (dense arrays + masks), D-008 (windows by index) and D-014, all still `Proposed`.
+  - **Groups with little train history** (5 without train hours, 8 under 12 months, 10 under 24): regional statistics (region × month × hour) as fallback for anything fitted per group; report them separately; avoid learned per-node embeddings, which would stay untrained for them. A loader question, not a gold one.
+  - **Open, not blocking gold:** final runs refit on train + validation (recommended: about a third more run time, covers 4 of the 5 new groups and validation's curtailment; costs early stopping and validation scores for final runs; every baseline refits the same way) versus rolling origins (4× the runs). Changes D-020/D-021; to discuss with the professor.
+  - **How each model reads gold:** one model-neutral gold with an adapter per model. Published GNN baselines (Graph WaveNet, AGCRN, DCRNN) need zero-filled inputs and loss masking and cannot drop non-existent groups by hour; which edges they get is still open (D-025). ERA5 u/v need train-fitted scaling; the weather-as-features control (D-026) reads the same ERA5 arrays.
+  - **Edges are not stored** (D-004): gold holds hourly ERA5 u/v per group and static distance and bearing matrices; edge builders compute edges on the GPU. Phase 5 builds the distance kernel, the fixed prevailing direction (with ERA5's train-mean direction for the 7 groups without SIGEL's, if adopted from `12`) and the hourly hard mask; the soft wind-conditioned edges are phase 7.
+  - **Inputs proposed by `10`–`15`, pending the user:** the curtailment reason as three past-only channels (`15`); local hour for the weather-as-features control and the wind-conditioned edges (`10`). No 850 hPa channel (`14`).
+  - **Would change silver's training target and need a rebuild first (pending the user):** a commissioning ramp-up mask (`10`) and a documented list of plant-months with faulty wind (`11`). Silver rebuilds in minutes; gold is then rebuilt from it.
+  - **Silver/utils cleanups deferred to that rebuild** (from the 2026-12-11 code review; any edit there changes silver's code hash): split dates and time-label helpers into `scripts.silver`; one ERA5 interpolation shared with the EDA; collector coordinates kept in `nodes`; the schema's capacity bound derived from config; input vs target column roles declared once in `scripts.silver.schemas` (gold and the leakage test need them); one edge-geometry module for the edge builders (the EDA has four versions, two disagreeing on whose direction defines upwind).
 
 ### 6. Baselines
 - **Work:** the simple baselines first (D-024), then the further baselines (D-025). Decide which edges the GNN baselines get.
