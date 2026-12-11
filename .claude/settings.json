@@ -1,0 +1,29 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/format_edited_file.py\"",
+            "timeout": 120,
+            "statusMessage": "ruff format / check"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/verify_before_stop.py\"",
+            "timeout": 300,
+            "statusMessage": "ruff check and pytest -x"
+          }
+        ]
+      }
+    ]
+  }
+}
