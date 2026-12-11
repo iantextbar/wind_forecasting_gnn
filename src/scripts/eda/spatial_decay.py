@@ -365,6 +365,21 @@ def train_matrices(
     return times, matrices
 
 
+def limited_share_matrix(
+    paths: DataPaths, groups: Sequence[str], times: pl.Series, end: datetime
+) -> np.ndarray:
+    """``[T, N]`` share of each group's capacity under curtailment (0–1) per train
+    hour (``times``, ``groups`` order); NaN where the group has no row."""
+    frame = (
+        LayerReader(paths)
+        .silver("node_hour", [GROUP, TIME, "limited_share"])
+        .filter((pl.col(TIME) <= end) & pl.col(GROUP).is_in(list(groups)))
+        .collect(engine="streaming")
+    )
+
+    return hour_matrix(frame, "limited_share", groups, times)
+
+
 # --- regimes and the daily cycle --------------------------------------------------
 
 
@@ -658,6 +673,42 @@ def with_correlations(
         pl.Series(f"peak_{tag}", pair_values(peak, pairs)),
         pl.Series(f"lag_{tag}", pair_values(lag, pairs)),
     )
+
+
+def regime_kernel_fits(
+    pairs: pl.DataFrame,
+    variants: dict[str, np.ndarray],
+    regime: np.ndarray,
+    levels: dict[str, int],
+) -> pl.DataFrame:
+    """Exponential + floor fitted to the zero-lag correlation of each variant within
+    each wind regime: ``variant``, ``regime``, ``a``, ``length_km``, ``floor``.
+
+    ``pairs``: unordered pairs (``i < j``, ``distance_km``); ``variants``: name to
+    ``[T, N]`` anomalies; ``regime``: ``[T]`` as :func:`speed_terciles`; ``levels``:
+    regime name to its code.
+    """
+    kernel = next(k for k in KERNELS if k.name == "exponential + floor")
+    rows = []
+    for name, x in variants.items():
+        for label, level in levels.items():
+            corr = lagged_correlations(x, 0, source_hours=regime == level)
+            r = pair_values(corr[0], pairs)
+            ok = ~np.isnan(r)
+            a, length, floor = fit_kernel(
+                kernel, pairs["distance_km"].to_numpy()[ok], r[ok]
+            )
+            rows.append(
+                {
+                    "variant": name,
+                    "regime": label,
+                    "a": a,
+                    "length_km": length,
+                    "floor": floor,
+                }
+            )
+
+    return pl.DataFrame(rows)
 
 
 def axis_class() -> pl.Expr:
