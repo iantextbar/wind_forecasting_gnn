@@ -25,7 +25,7 @@ Once a decision is taken, record it in [DECISIONS.md](DECISIONS.md) (status chan
 | 4.4 | D-004 (edge set) | Add a prevailing-direction edge source | yes | 07 | phase 8 | ✓ yes, as an ablation step (D-037) |
 | 4.5 | D-003 | From ERA5 grid to node | bilinear, extracted in silver | 06 | silver, edges | ✓ as recommended, at the turbine centre |
 | 4.6 | D-034 | ERA5 time, preliminary data, products | accept as proposed | 06 | silver, test evaluation | ✓ a, b as recommended; c context grids used (D-019) |
-| 5 | D-006, D-015, D-021 | Not answered by the EDA | decide after 2.1 | — | phase 5 | ✓ D-006 dense; D-021 1/3/5 seeds + Diebold–Mariano; D-015 deferred (university server?) |
+| 5 | D-006, D-015, D-021 | Not answered by the EDA | decide after 2.1 | — | phase 5 | ✓ D-006 dense; D-021 1/3/5 seeds + Diebold–Mariano; D-015 proposed 2026-12-09 (IME server + Colab split) |
 
 ---
 
@@ -226,4 +226,5 @@ Decide 3.1 and 3.2 together: silver applies both, and their masks add up.
   - D-006: dense per relation, time axis of length T or 1, only farm → farm built now.
   - D-021: 1 seed for tuning, 3 for final runs, 5 where a gap is within the seed spread; Diebold–Mariano tests on the test errors.
   - D-015: deferred until the user knows whether the university's server is available (now: Colab Pro, L4).
+  - 2026-12-09: D-015 proposed: the IME server (one RTX A6000) runs the ladder and its controls, Colab the GNN baselines; the plan's size follows the phase-5 run time. Waits on the IME admins' answers.
 - **ERA5 (`06_era5`):** done; see 4.2, 4.4, 4.5 and 4.6. Not examined: the context grids beyond their value ranges, 10 m wind and the other surface variables beyond their ranges, and the match for stable node groups (2.1) instead of ONS nodes.

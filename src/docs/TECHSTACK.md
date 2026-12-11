@@ -23,7 +23,7 @@ The libraries and compute this project uses. Design rules are in [DECISIONS.md](
 ## Compute
 
 ### Hardware
-- **Colab Pro through the Colab extension in VS Code** (`Decided`): L4/A100 GPUs when available, T4 as fallback. Precision follows the detected GPU (D-009).
+- **Colab Pro through the Colab extension in VS Code** (`Decided`): L4/A100 GPUs when available, T4 as fallback. Precision follows the detected GPU (D-009). From 2026-12-09 (proposed, D-015): also the IME server brucutuvii (RTX A6000) for the ladder's final runs; Colab keeps development, baseline tuning and the GNN baselines' final runs.
 
 ### Colab limits and how the design answers them
 | Limit | Consequence |

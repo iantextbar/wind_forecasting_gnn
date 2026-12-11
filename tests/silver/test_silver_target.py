@@ -164,21 +164,25 @@ def test_group_sums_present_members_and_scores_only_complete_hours():
 
     assert frame["stable_group"].unique().to_list() == ["A"]
     assert column(frame, "members_expected")[:3] == [1, 1, 2]
-    assert column(frame, "cf")[0] == pytest.approx(0.40)
-    assert column(frame, "target_cf")[0] == pytest.approx(0.40)  # A alone, complete
-    assert column(frame, "cf")[2] == pytest.approx((42 + 142) / 400)
-    assert column(frame, "target_cf")[2] == pytest.approx((42 + 142) / 400)
+    assert column(frame, "input_capacity_factor")[0] == pytest.approx(0.40)
+    assert column(frame, "target_capacity_factor")[0] == pytest.approx(
+        0.40
+    )  # A alone, complete
+    assert column(frame, "input_capacity_factor")[2] == pytest.approx((42 + 142) / 400)
+    assert column(frame, "target_capacity_factor")[2] == pytest.approx((42 + 142) / 400)
 
     # Hour 3: B missing. Inputs use A, with its share; no target.
-    assert column(frame, "cf")[3] == pytest.approx(0.43)
+    assert column(frame, "input_capacity_factor")[3] == pytest.approx(0.43)
     assert column(frame, "share_present")[3] == pytest.approx(100 / 400)
-    assert column(frame, "target_cf")[3] is None
-    assert column(frame, "target_cf_train")[3] is None
+    assert column(frame, "target_capacity_factor")[3] is None
+    assert column(frame, "target_capacity_factor_train")[3] is None
 
     # Hour 5: A limited on both half-hours; the estimate (here its output) trains.
     assert column(frame, "limited_share")[5] == pytest.approx(100 / 400)
-    assert column(frame, "target_cf")[5] is None
-    assert column(frame, "target_cf_train")[5] == pytest.approx((45 + 145) / 400)
+    assert column(frame, "target_capacity_factor")[5] is None
+    assert column(frame, "target_capacity_factor_train")[5] == pytest.approx(
+        (45 + 145) / 400
+    )
 
 
 def test_a_silent_member_lowers_no_input_share_but_blocks_targets():
@@ -209,11 +213,11 @@ def test_a_silent_member_lowers_no_input_share_but_blocks_targets():
     assert column(frame, "members_published")[4] == 1
     assert column(frame, "share_present")[4] == pytest.approx(1.0)
     assert column(frame, "limited_share")[4] == pytest.approx(1.0)
-    assert column(frame, "cf")[5] == pytest.approx(0.45)
+    assert column(frame, "input_capacity_factor")[5] == pytest.approx(0.45)
     # Targets may look ahead: B is expected over its span, so no score.
-    assert column(frame, "target_cf")[5] is None
-    assert column(frame, "target_cf_train")[5] is None
-    assert column(frame, "target_cf")[6] == pytest.approx((46 + 146) / 400)
+    assert column(frame, "target_capacity_factor")[5] is None
+    assert column(frame, "target_capacity_factor_train")[5] is None
+    assert column(frame, "target_capacity_factor")[6] == pytest.approx((46 + 146) / 400)
 
 
 def test_node_hour_is_a_complete_grid_with_padding():
@@ -222,7 +226,7 @@ def test_node_hour_is_a_complete_grid_with_padding():
 
     assert frame.height == HOURS
     assert column(frame, "members_expected")[6:] == [0] * 6
-    assert frame["cf"][6:].null_count() == 6
+    assert frame["input_capacity_factor"][6:].null_count() == 6
 
 
 # --- No leakage (CLAUDE.md, D-038) ----------------------------------------------
@@ -239,7 +243,7 @@ INPUT_COLUMNS = {
         "above_capacity_causal",
     ],
     "node_hour": [
-        "cf",
+        "input_capacity_factor",
         "share_present",
         "limited_share",
         "members_published",
