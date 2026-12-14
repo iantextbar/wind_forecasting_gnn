@@ -17,6 +17,8 @@ UTC_TIME = {"dtype_kwargs": {"time_zone": "UTC", "time_unit": "us"}}
 # Capacity factors of input values: D-032's causal rule removes output above
 # capacity by more than the 2% slack, so inputs stay below this.
 MAX_INPUT_CAPACITY_FACTOR = 1.02 + 1e-9
+# Float rounding allowed on shares of one capacity (unitless).
+SHARE_TOLERANCE = 1e-9
 
 
 class _Strict:
@@ -112,6 +114,9 @@ class OnsNodeHour(pa.DataFrameModel):
     capacity_mw: pl.Float64 = pa.Field(nullable=True, ge=0)
     curtailment_known: pl.Boolean
     limited_halfhours: pl.UInt8 = pa.Field(nullable=True, le=2)
+    limited_halfhours_cnf: pl.UInt8 = pa.Field(nullable=True, le=2)
+    limited_halfhours_ene: pl.UInt8 = pa.Field(nullable=True, le=2)
+    limited_halfhours_rel: pl.UInt8 = pa.Field(nullable=True, le=2)
     limit_mw: pl.Float64 = pa.Field(nullable=True)
     wind_ms: pl.Float64 = pa.Field(nullable=True, ge=0)
     train_generation_mw: pl.Float64 = pa.Field(nullable=True, ge=0)
@@ -123,6 +128,16 @@ class OnsNodeHour(pa.DataFrameModel):
     capacity_missing: pl.Boolean
     target_valid: pl.Boolean
     input_valid: pl.Boolean
+
+    @pa.dataframe_check
+    def reasons_add_up(cls, data: pa.PolarsData) -> pl.LazyFrame:
+        """Every limited half-hour has one known reason."""
+        by_reason = (
+            pl.col("limited_halfhours_cnf")
+            + pl.col("limited_halfhours_ene")
+            + pl.col("limited_halfhours_rel")
+        )
+        return data.lazyframe.select(by_reason.eq_missing(pl.col("limited_halfhours")))
 
     class Config(_Strict):
         pass
@@ -137,12 +152,47 @@ class NodeHour(pa.DataFrameModel):
     input_capacity_factor: pl.Float64 = pa.Field(
         nullable=True, ge=0, le=MAX_INPUT_CAPACITY_FACTOR
     )
-    share_present: pl.Float64 = pa.Field(nullable=True, ge=0, le=1 + 1e-9)
-    limited_share: pl.Float64 = pa.Field(nullable=True, ge=0, le=1 + 1e-9)
+    capacity_mw: pl.Float64 = pa.Field(nullable=True, gt=0)
+    share_present: pl.Float64 = pa.Field(nullable=True, ge=0, le=1 + SHARE_TOLERANCE)
+    limited_share: pl.Float64 = pa.Field(nullable=True, ge=0, le=1 + SHARE_TOLERANCE)
+    limited_share_cnf: pl.Float64 = pa.Field(
+        nullable=True, ge=0, le=1 + SHARE_TOLERANCE
+    )
+    limited_share_ene: pl.Float64 = pa.Field(
+        nullable=True, ge=0, le=1 + SHARE_TOLERANCE
+    )
+    limited_share_rel: pl.Float64 = pa.Field(
+        nullable=True, ge=0, le=1 + SHARE_TOLERANCE
+    )
     # Not bounded above: D-032 keeps output above the current capacity when a
     # later capacity explains it (325 ONS-node hours in the EDA).
     target_capacity_factor: pl.Float64 = pa.Field(nullable=True, ge=0)
     target_capacity_factor_train: pl.Float64 = pa.Field(nullable=True, ge=0)
+
+    @pa.dataframe_check
+    def reasons_add_up(cls, data: pa.PolarsData) -> pl.LazyFrame:
+        """The shares per reason sum to the limited share, null where it is null."""
+        total = pl.col("limited_share")
+        by_reason = (
+            pl.col("limited_share_cnf")
+            + pl.col("limited_share_ene")
+            + pl.col("limited_share_rel")
+        )
+        both_null = by_reason.is_null() & total.is_null()
+        close = ((by_reason - total).abs() <= SHARE_TOLERANCE).fill_null(False)
+        return data.lazyframe.select(both_null | close)
+
+    @pa.dataframe_check
+    def capacity_behind_every_value(cls, data: pa.PolarsData) -> pl.LazyFrame:
+        """A capacity factor without its capacity could not be turned into MW."""
+        value = pl.any_horizontal(
+            pl.col(
+                "input_capacity_factor",
+                "target_capacity_factor",
+                "target_capacity_factor_train",
+            ).is_not_null()
+        )
+        return data.lazyframe.select(~value | pl.col("capacity_mw").is_not_null())
 
     class Config(_Strict):
         pass
@@ -157,3 +207,57 @@ class NodeWeatherHour(pa.DataFrameModel):
 
     class Config(_Strict):
         pass
+
+
+# --- What may feed a model (D-038) ------------------------------------------------
+# Together with the keys, the two cover every column of these tables, so a new column
+# has to be declared on one side (tested).
+
+# Known at the end of the row's own hour: usable at origin T for rows with time <= T.
+# The leakage test covers exactly these.
+INPUT_COLUMNS: dict[str, tuple[str, ...]] = {
+    "ons_node_hour": (
+        "row_present",
+        "generation_mw",
+        "capacity_mw",
+        "curtailment_known",
+        "limited_halfhours",
+        "limited_halfhours_cnf",
+        "limited_halfhours_ene",
+        "limited_halfhours_rel",
+        "limit_mw",
+        "wind_ms",
+        "zero_without_cause",
+        "stuck_value_causal",
+        "above_capacity_causal",
+        "capacity_missing",
+        "input_valid",
+    ),
+    "node_hour": (
+        "members_published",
+        "members_valid",
+        "input_capacity_factor",
+        "capacity_mw",
+        "share_present",
+        "limited_share",
+        "limited_share_cnf",
+        "limited_share_ene",
+        "limited_share_rel",
+    ),
+}
+
+# Never an input: the targets, ONS's estimate of them (D-022), and the masks and
+# counts behind them, which may use later hours.
+TARGET_COLUMNS: dict[str, tuple[str, ...]] = {
+    "ons_node_hour": (
+        "train_generation_mw",
+        "stuck_value",
+        "above_capacity",
+        "target_valid",
+    ),
+    "node_hour": (
+        "members_expected",
+        "target_capacity_factor",
+        "target_capacity_factor_train",
+    ),
+}

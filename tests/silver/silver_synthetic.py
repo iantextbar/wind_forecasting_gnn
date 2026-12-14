@@ -45,7 +45,8 @@ class Node:
     """One ONS node of one plant, hour by hour (lists of length ``HOURS``).
 
     ``limit`` is the curtailment limit of both half-hours (None: not limited; a
-    pair gives each half-hour its own), ``reference`` ONS's estimate, ``wind`` the
+    pair gives each half-hour its own), ``reason`` the limit's reason code (default
+    ENE; a pair as for ``limit``), ``reference`` ONS's estimate, ``wind`` the
     plant's measured wind (m/s, None: no reading), ``wind_valid`` its validity
     flag, ``record`` whether the curtailment table has the hour, ``published`` whether
     the target has a row for it.
@@ -54,7 +55,8 @@ class Node:
     name: str
     gen: list[float | None]
     cap: list[float | None]
-    limit: list[float | None] | None = None
+    limit: list[float | tuple[float | None, float | None] | None] | None = None
+    reason: list[str | tuple[str, str]] | None = None
     reference: list[float | None] | None = None
     wind: list[float | None] | None = None
     wind_valid: list[bool] | None = None
@@ -69,6 +71,11 @@ class Node:
     def value(self, attr: str, h: int, default):
         values = getattr(self, attr)
         return default if values is None else values[h]
+
+
+def _pair(value: object) -> tuple:
+    """One value per half-hour: a pair as it is, anything else twice."""
+    return value if isinstance(value, tuple) else (value, value)
 
 
 def bronze_frames(network: Sequence[Node]) -> dict[str, pl.DataFrame]:
@@ -92,8 +99,11 @@ def bronze_frames(network: Sequence[Node]) -> dict[str, pl.DataFrame]:
                     }
                 )
             limit = node.value("limit", h, None)
-            limits = limit if isinstance(limit, tuple) else (limit, limit)
-            for half, half_limit in zip((time, time + HALF_HOUR), limits, strict=True):
+            reason = node.value("reason", h, "ENE")
+            halves = zip(
+                (time, time + HALF_HOUR), _pair(limit), _pair(reason), strict=True
+            )
+            for half, half_limit, half_reason in halves:
                 if node.value("record", h, True):
                     curtailment.append(
                         {
@@ -104,7 +114,9 @@ def bronze_frames(network: Sequence[Node]) -> dict[str, pl.DataFrame]:
                             "val_geracaoreferencia": node.value(
                                 "reference", h, node.gen[h]
                             ),
-                            "cod_razaorestricao": None if half_limit is None else "ENE",
+                            "cod_razaorestricao": None
+                            if half_limit is None
+                            else half_reason,
                         }
                     )
                 detail.append(

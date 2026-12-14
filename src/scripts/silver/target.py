@@ -47,6 +47,12 @@ logger = logging.getLogger(__name__)
 
 CURTAILMENT = "constrained_off_eolica_usina_conjunto"
 GEN, CAP = "val_geracaoverificada", "val_capacidadeinstalada"
+# Every limited half-hour carries one of these ``cod_razaorestricao`` codes:
+# reliability, oversupply of energy, and external (D-018). The schemas check that the
+# columns per reason add up to the total, so a new code stops the build.
+LIMIT_REASONS = ("CNF", "ENE", "REL")
+HALFHOURS_BY_REASON = {r: f"limited_halfhours_{r.lower()}" for r in LIMIT_REASONS}
+SHARE_BY_REASON = {r: f"limited_share_{r.lower()}" for r in LIMIT_REASONS}
 
 # Batch of ONS nodes per part of ``ons_node_hour``: whole series of ~20 nodes (about
 # 0.9M node-hours) keep the build well under the 2.2 GB cap; all 204 at once do not.
@@ -106,6 +112,20 @@ def valid_wind_reading(config: SilverConfig) -> pl.Expr:
     return valid_flag & (pl.col("val_ventoverificado") <= config.max_plausible_wind_ms)
 
 
+def in_faulty_wind_span(config: SilverConfig) -> pl.Expr:
+    """Plant-detail rows in a plant-month whose anemometer is faulty (D-032).
+
+    Kept apart from :func:`valid_wind_reading`, which ``11_plant_wind_check`` uses to
+    detect the faults: excluding them there would hide them from the check.
+    """
+    month = pl.col(ONS_TIME).dt.truncate("1mo").dt.date()
+    spans = [
+        (pl.col(PLANT) == plant) & month.is_between(first, last)
+        for plant, first, last in config.faulty_wind_spans
+    ]
+    return pl.any_horizontal(pl.lit(False), *spans).fill_null(False)
+
+
 def build_ons_node_halfhour(
     window: Window, shared: None, reader: Reader, config: SilverConfig
 ) -> Built:
@@ -118,7 +138,8 @@ def build_ons_node_halfhour(
     ``reason`` (``cod_razaorestricao``), ``plants`` and ``plants_valid_wind``
     (plants of the node in the plant detail, and those with
     ``flg_dadoventoinvalido == 0``), ``wind_sum_ms`` and ``wind_readings`` (sum
-    and count of valid readings up to ``max_plausible_wind_ms``). All MW are means
+    and count of valid readings up to ``max_plausible_wind_ms``). A plant in one of
+    its ``faulty_wind_spans`` counts in ``plants`` only (D-032). All MW are means
     over the half-hour.
     """
     start, end = ons_bounds(window, HALF_HOUR)
@@ -149,8 +170,10 @@ def build_ons_node_halfhour(
         )
     )
 
-    valid_flag = (pl.col("flg_dadoventoinvalido") == 0).fill_null(False)
-    wind_ok = valid_wind_reading(config)
+    faulty = in_faulty_wind_span(config)
+    flagged_valid = (pl.col("flg_dadoventoinvalido") == 0).fill_null(False)
+    valid_flag = flagged_valid & ~faulty
+    wind_ok = valid_wind_reading(config) & ~faulty
     wind = (
         reader.bronze(
             DETAIL,
@@ -167,6 +190,7 @@ def build_ons_node_halfhour(
             valid_flag.sum().cast(pl.UInt32).alias("plants_valid_wind"),
             pl.col("val_ventoverificado").filter(wind_ok).sum().alias("wind_sum_ms"),
             wind_ok.sum().cast(pl.UInt32).alias("wind_readings"),
+            (flagged_valid & faulty).sum().alias("faulty_readings"),
         )
     )
 
@@ -183,8 +207,9 @@ def build_ons_node_halfhour(
         "half_hours": frame.height,
         "half_hours_without_curtailment_record": frame["limited"].null_count(),
         "half_hours_limited": int(frame["limited"].sum()),
+        "wind_readings_dropped_as_faulty": int(frame["faulty_readings"].sum()),
     }
-    return Built(frame, counts)
+    return Built(frame.drop("faulty_readings"), counts)
 
 
 # --- ons_node_hour --------------------------------------------------------------
@@ -223,7 +248,8 @@ def build_ons_node_hour(
     - ``capacity_mw``: installed capacity, the last published value carried
       forward (past only, D-032); null before the first one.
     - ``curtailment_known``: both half-hours have a curtailment record.
-    - ``limited_halfhours``: 0–2; null when unknown.
+    - ``limited_halfhours``: 0–2; null when unknown. ``limited_halfhours_cnf``,
+      ``_ene`` and ``_rel`` split it by the limit's reason (:data:`LIMIT_REASONS`).
     - ``limit_mw``: mean limit over the limited half-hours.
     - ``wind_ms``: mean valid measured wind of the node's plants.
     - ``train_generation_mw``: the D-022 training value. Unlimited hours keep
@@ -288,6 +314,7 @@ ONS_NODE_HOUR_COLUMNS = [
     "capacity_mw",
     "curtailment_known",
     "limited_halfhours",
+    *HALFHOURS_BY_REASON.values(),
     "limit_mw",
     "wind_ms",
     "train_generation_mw",
@@ -324,6 +351,7 @@ def _hourly_curtailment(reader: Reader, nodes: list[str]) -> pl.LazyFrame:
                 NODE,
                 TIME,
                 "limited",
+                "reason",
                 "limit_mw",
                 "reference_mw",
                 "output_mw",
@@ -341,6 +369,13 @@ def _hourly_curtailment(reader: Reader, nodes: list[str]) -> pl.LazyFrame:
         .agg(
             limited.is_not_null().sum().alias("records"),
             limited.sum().cast(pl.UInt8).alias("limited_halfhours"),
+            *(
+                (limited & (pl.col("reason") == reason))
+                .sum()
+                .cast(pl.UInt8)
+                .alias(column)
+                for reason, column in HALFHOURS_BY_REASON.items()
+            ),
             pl.col("limit_mw").filter(limited).mean().alias("limit_mw"),
             value.mean().alias("estimate_mw"),
             usable.filter(limited.is_not_null()).all().alias("estimate_usable"),
@@ -423,9 +458,10 @@ def _derived_columns() -> list[pl.Expr]:
 
     return [
         generation.alias("generation_mw"),
-        pl.when(pl.col("curtailment_known"))
-        .then(pl.col("limited_halfhours"))
-        .alias("limited_halfhours"),
+        *(
+            pl.when(pl.col("curtailment_known")).then(pl.col(column)).alias(column)
+            for column in ("limited_halfhours", *HALFHOURS_BY_REASON.values())
+        ),
         pl.when(~pl.col("curtailment_known"))
         .then(None)
         .when(pl.col("limited_halfhours") == 0)
@@ -504,11 +540,14 @@ def build_node_hour(
 
     - ``input_capacity_factor``: output over capacity of the members whose
       value passes the causal rules (``input_valid``); null if none does.
-    - ``share_present``: their share of the capacity of the members that published
-      a row at that hour (D-018). A D-032 mask lowers it; a member with no row
-      does not.
-    - ``limited_share``: share of the same capacity under a limit, averaged over
-      the hour's half-hours; unknown curtailment counts as 0 (D-018, D-038).
+    - ``capacity_mw``: capacity of the members that published a row at that hour
+      (D-039); null if none did or none has a capacity yet. On every scored hour
+      these are all the expected members, so MW = target × ``capacity_mw``.
+    - ``share_present``: the share of ``capacity_mw`` that ``input_capacity_factor``
+      covers (D-018). A D-032 mask lowers it; a member with no row does not.
+    - ``limited_share``: share of ``capacity_mw`` under a limit, averaged over the
+      hour's half-hours; unknown curtailment counts as 0 (D-018, D-038).
+      ``limited_share_cnf``, ``_ene`` and ``_rel`` split it by reason.
     - ``target_capacity_factor``: the main score's target (D-022): measured
       capacity factor, only when every expected member is present, passes D-032
       and is known to be unlimited.
@@ -529,6 +568,7 @@ def build_node_hour(
                 "capacity_mw",
                 "curtailment_known",
                 "limited_halfhours",
+                *HALFHOURS_BY_REASON.values(),
                 "train_generation_mw",
                 "target_valid",
                 "input_valid",
@@ -550,6 +590,11 @@ def build_node_hour(
     unlimited = (pl.col("curtailment_known") & (pl.col("limited_halfhours") == 0)).all()
     trainable = pl.col("train_generation_mw").is_not_null().all()
 
+    def limited_share(halfhours: str) -> pl.Expr:
+        """Share of the published capacity limited, from a count of half-hours."""
+        limited = (capacity * pl.col(halfhours).fill_null(0)).filter(published).sum()
+        return _ratio(limited / 2, published_capacity)
+
     aggregated = rows.group_by(GROUP, TIME).agg(
         pl.len().cast(pl.UInt32).alias("members_expected"),
         published.sum().cast(pl.UInt32).alias("members_published"),
@@ -557,14 +602,13 @@ def build_node_hour(
         _ratio(
             pl.col("generation_mw").filter(valid).sum(), capacity.filter(valid).sum()
         ).alias("input_capacity_factor"),
+        pl.when(published_capacity > 0).then(published_capacity).alias("capacity_mw"),
         _ratio(capacity.filter(valid).sum(), published_capacity).alias("share_present"),
-        _ratio(
-            (capacity * pl.col("limited_halfhours").fill_null(0))
-            .filter(published)
-            .sum()
-            / 2,
-            published_capacity,
-        ).alias("limited_share"),
+        limited_share("limited_halfhours").alias("limited_share"),
+        *(
+            limited_share(HALFHOURS_BY_REASON[reason]).alias(column)
+            for reason, column in SHARE_BY_REASON.items()
+        ),
         pl.when(complete & unlimited)
         .then(pl.col("generation_mw").sum() / expected)
         .alias("target_capacity_factor"),
@@ -589,6 +633,7 @@ def build_node_hour(
     counts = {
         "group_hours": frame.height,
         "without_members": int((frame["members_expected"] == 0).sum()),
+        "capacity_mw_null": frame["capacity_mw"].null_count(),
         "input_capacity_factor_null": frame["input_capacity_factor"].null_count(),
         "target_capacity_factor_null": frame["target_capacity_factor"].null_count(),
         "target_capacity_factor_train_null": frame[
