@@ -5,7 +5,7 @@
 | Component | Branch | Status |
 |---|---|---|
 | G0 decisions | `gold` | `Done` 2026-12-14 |
-| G1 silver change | `gold-silver` | `Not started` |
+| G1 silver change | `gold-silver` | `Done` 2026-12-14 (merged straight to `main`, PR #7) |
 | G2 store, G4 static arrays | `gold-store` | `Not started` |
 | G3 hourly arrays, G5 build and acceptance | `gold-build` | `Not started` |
 
