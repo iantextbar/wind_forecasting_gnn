@@ -229,3 +229,17 @@ def test_drop_inactive_renumbers_the_groups_with_values():
 
     assert kept.rows() == [(0, "a"), (1, "c")]
     np.testing.assert_array_equal(matrices["u"], [[2.0, 4.0], [np.nan, 6.0]])
+
+
+def test_regime_kernel_fits_keeps_other_regimes_when_one_cannot_be_fitted():
+    x = np.random.default_rng(0).standard_normal((100, 4))
+    pairs = pl.DataFrame(
+        {"i": [0, 0, 0, 1], "j": [1, 2, 3, 2], "distance_km": [50.0, 100, 200, 400]}
+    )
+    regime = np.zeros(100, dtype=int)  # no hour has the "strong" code
+
+    fits = sd.regime_kernel_fits(pairs, {"cf": x}, regime, {"strong": 2, "weak": 0})
+
+    rows = {r["regime"]: r for r in fits.iter_rows(named=True)}
+    assert rows["strong"]["length_km"] is None
+    assert rows["weak"]["length_km"] is not None

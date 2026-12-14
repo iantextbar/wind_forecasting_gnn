@@ -837,7 +837,9 @@ def leader_table(
         .with_columns(
             pl.when(i_leads)
             .then(pl.col("upwind"))
-            .otherwise(pl.col("up_ji"))
+            # Not ``otherwise``: a null asymmetry (too few hours) has no leader.
+            .when(~i_leads)
+            .then(pl.col("up_ji"))
             .alias("leader_upwind_sigel"),
             pl.when(hourly_i)
             .then(i_leads)
