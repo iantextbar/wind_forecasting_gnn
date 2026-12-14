@@ -8,9 +8,13 @@ Phases from data to paper. Each phase has a target window, a status and exit cri
 - **Weather and other features** are prepared in every data phase (1–5) alongside the ONS data. Node features are not all decided yet.
 
 ## Current position
-*Updated 2026-12-11.*
+*Updated 2026-12-14.*
 
-**Phase 4 (silver EDA) is done** on branch `silver_eda`: notebooks `08`–`15`, findings in phase 4 below. **Next: gold (phase 5) on a new branch.** The gold design discussed so far, what is decided and what waits for the user, is under phase 5.
+**Phase 4 (silver EDA) is done** on branch `silver_eda`: notebooks `08`–`15`, findings in phase 4 below. **Next: gold (phase 5) on a new branch.** The spec for gold, with its components, branches and exit criteria, is [GOLD_PLAN.md](GOLD_PLAN.md) (D-040).
+
+**Settled with the professor and the user (2026-12-11):** gold design (D-002, D-008), final runs refitted on train + validation (D-021), metrics by hour of day and season (D-022), capacity history as an input with ramp-up hours kept in scoring (D-032, D-039), a list of plant-months with faulty wind (D-032), and a test of terrain variables (D-018). **Added on 2026-12-14:** the gold layout and build (D-040) and the curtailment reason as an input (D-018). The target scale stays open (D-039). **First step:** the silver change and rebuild (GOLD_PLAN.md, G1), then gold.
+
+**Schedule:** gold starts on 14 December, one day after its window ended; target 16 December. Phase 6 (baselines) starts after it, about three days late.
 
 *Previous update (2026-12-08):*
 
@@ -35,8 +39,8 @@ Phase 2 (done except D-015, merged in PR #3, 2026-12-05). The EDA is organized b
 | 1 | Bronze layer | Nov 23 – Nov 29 | `In progress` |
 | 2 | Bronze EDA and data decisions | Nov 25 – Dec 3 (ONS + SIGEL first) | `In progress` |
 | 3 | Silver layer | Nov 28 – Dec 6 (ONS + SIGEL first) | `Done` |
-| 4 | Silver EDA | Dec 7 – Dec 9 | `In progress` |
-| 5 | Gold layer and infrastructure | Dec 7 – Dec 13 | `Not started` |
+| 4 | Silver EDA | Dec 7 – Dec 9 | `Done` |
+| 5 | Gold layer and infrastructure | Dec 7 – Dec 13 (gold arrays: Dec 14 – 16) | `In progress` |
 | 6 | Baselines | Dec 14 – Dec 20 | `Not started` |
 | 7 | Proposed model (iterated on validation) | Dec 21 – Jan 10 | `Not started` |
 | 8 | Edge-source comparison | Jan 11 – Jan 17 | `Not started` |
@@ -135,7 +139,7 @@ Start drafting the related-work, data and method sections in December, alongside
     - Origins without any scoreable target at any horizon: index only origins with at least one.
     - Dev-mode subset (D-012): a spatial cluster with upwind–downwind pairs 100–300 km apart.
   - **Upwind-ocean check (D-019):** go given by the user (2026-12-10), to run after gold and before phase 7.
-- **Answered (2026-12-11), train only, notebooks `10`–`15`.** Every item below is a proposal waiting for the user; none is recorded as a decision.
+- **Answered (2026-12-11), train only, notebooks `10`–`15`.** Each item below was a proposal when written. Decided since: no ramp-up mask, the faulty-wind list (D-032), and the curtailment reason as an input (D-018). The others still wait for the user.
   - `10_node_behaviour`: **commissioning ramp-up** is a target defect D-032 misses: 91% of newly registered capacity produces nothing in weeks 0–3, 49% in weeks 8–11, ~0 from week 26 (5.5% of train target hours, 39 groups). Proposed: a target mask after large capacity steps (D-032/D-038). No level shifts once the ramp-up is removed. Long low-output runs outside the ramp-up: 1.2% of train hours (optional mask). Northeast output is higher at night at the same ERA5 speed (proposed: local hour for D-026 and D-035).
   - `11_plant_wind_check`: the terrain explanation holds; measured wind explains each plant's own output far better than ERA5 (median R² 0.87 vs 0.59). Only 4 faulty sensors in train (`BAEJAB`, `MAEDS2`, `PEEPF2`, `PISR03`), touching 1.1% of limited hours with a training value. Proposed: a short documented list of plant-months with invalid wind, plus a constant-reading check (D-032/D-038). Owner-sourced wind grows in validation and test: check before the test evaluation.
   - `12_positions_and_directions`: no group looks misplaced; the 7 outliers are noisy nodes (poor power curves). Proposed: ERA5's train-mean direction for the 7 groups without a SIGEL direction (D-004); in the South neither stand-in is reliable.
@@ -153,18 +157,20 @@ Start drafting the related-work, data and method sections in December, alongside
   - dev mode (D-012)
   - run logging (D-011) and skippable runs (D-013)
   - a smoke test running end to end in dev mode
+- **Gold arrays: [GOLD_PLAN.md](GOLD_PLAN.md) is the spec (2026-12-14).** Where the notes below differ, it prevails.
 - **Design discussed with the user (2026-12-10/11), before any gold code.** Decided entries are in DECISIONS.md; the rest waits for the user.
   - **Decided:** drop samples whose targets cross a split boundary (D-020); train only on origins with at least one valid target in 1–12 h, evaluate every origin (D-008); early stopping on the training-target loss, design choices on the main score (D-022); metrics also by season (D-022); dev subset of ~20 groups from RN into CE over the last train year (D-012).
-  - **Proposed: gold is fold-agnostic.** One hourly time axis over the whole study period with the split dates as metadata; nothing fitted stored in the arrays (scalers, climatologies and the regional fallback are computed by the loader from the run's training range, extending D-001); sample indexes built at run start from the masks and the run's ranges (D-008). Then the refit-or-rolling choice below does not block gold.
-  - **Proposed: masks.** A per-group "exists" mask from `members_expected > 0`, so attention and messages ignore groups not yet built. Missing inputs filled with 0, with `share_present` as the missing signal (it is 0 exactly where `input_capacity_factor` is null, `15` Q3); no separate flag and no global outage indicator.
-  - **Proposed: precision.** Gold is ~0.2 GB in float32 (152 groups × 44,568 h × ~8 channels), so D-014's fp16 is unnecessary; keep float32, at least for targets.
-  - **To confirm:** D-002 (dense arrays + masks), D-008 (windows by index) and D-014, all still `Proposed`.
+  - **Decided (2026-12-11, D-002): gold is fold-agnostic.** One hourly time axis over the whole study period with the split dates as metadata; nothing fitted stored in the arrays (scalers, climatologies and the regional fallback are computed by the loader from the run's training range, extending D-001); sample indexes built at run start from the masks and the run's ranges (D-008). So the refit on train + validation (D-021) needs no second gold.
+  - **Decided (2026-12-11, D-002): masks.** A per-group "exists" mask (true once the group has published a row, D-040), so attention and messages ignore groups not yet built. Missing inputs are NaN on disk and filled with 0 by the loader after scaling (D-040), with `share_present` as the missing signal (it is 0 exactly where `input_capacity_factor` is null, `15` Q3); no separate flag and no global outage indicator.
+  - **Decided (2026-12-11, D-002): precision.** Gold is ~0.3 GB in float32 (152 groups × 44,568 h × 12 channels), so D-014's fp16 is unnecessary; keep float32, at least for targets.
+  - D-002 (dense arrays + masks) and D-008 (windows by index) are decided (2026-12-11); D-014 stays `Proposed` with D-015.
   - **Groups with little train history** (5 without train hours, 8 under 12 months, 10 under 24): regional statistics (region × month × hour) as fallback for anything fitted per group; report them separately; avoid learned per-node embeddings, which would stay untrained for them. A loader question, not a gold one.
-  - **Open, not blocking gold:** final runs refit on train + validation (recommended: about a third more run time, covers 4 of the 5 new groups and validation's curtailment; costs early stopping and validation scores for final runs; every baseline refits the same way) versus rolling origins (4× the runs). Changes D-020/D-021; to discuss with the professor.
+  - **Decided (2026-12-11, D-021):** final runs refit on train + validation, every baseline the same way, with the number of epochs fixed from the run fitted on train alone. Rolling origins stay optional.
   - **How each model reads gold:** one model-neutral gold with an adapter per model. Published GNN baselines (Graph WaveNet, AGCRN, DCRNN) need zero-filled inputs and loss masking and cannot drop non-existent groups by hour; which edges they get is still open (D-025). ERA5 u/v need train-fitted scaling; the weather-as-features control (D-026) reads the same ERA5 arrays.
   - **Edges are not stored** (D-004): gold holds hourly ERA5 u/v per group and static distance and bearing matrices; edge builders compute edges on the GPU. Phase 5 builds the distance kernel, the fixed prevailing direction (with ERA5's train-mean direction for the 7 groups without SIGEL's, if adopted from `12`) and the hourly hard mask; the soft wind-conditioned edges are phase 7.
-  - **Inputs proposed by `10`–`15`, pending the user:** the curtailment reason as three past-only channels (`15`); local hour for the weather-as-features control and the wind-conditioned edges (`10`). No 850 hPa channel (`14`).
-  - **Would change silver's training target and need a rebuild first (pending the user):** a commissioning ramp-up mask (`10`) and a documented list of plant-months with faulty wind (`11`). Silver rebuilds in minutes; gold is then rebuilt from it.
+  - **Inputs from `10`–`15`:** the curtailment reason as three past-only channels (`15`) is decided (D-018, 2026-12-14). Pending the user: local hour for the weather-as-features control and the wind-conditioned edges (`10`). No 850 hPa channel (`14`).
+  - **Silver change before gold (decided 2026-12-11, not yet implemented):** the list of 56 plant-months with faulty wind (D-032) and a capacity column (MW) in `node_hour` (D-039). No ramp-up mask: capacity history is an input instead. Silver rebuilds in minutes.
+  - **Terrain variables (D-018):** a later test as static node features `[N, F]`, the same for every model in a comparison; gold does not wait for them.
   - **Silver/utils cleanups deferred to that rebuild** (from the 2026-12-11 code review; any edit there changes silver's code hash): split dates and time-label helpers into `scripts.silver`; one ERA5 interpolation shared with the EDA; collector coordinates kept in `nodes`; the schema's capacity bound derived from config; input vs target column roles declared once in `scripts.silver.schemas` (gold and the leakage test need them); one edge-geometry module for the edge builders (the EDA has four versions, two disagreeing on whose direction defines upwind).
 
 ### 6. Baselines

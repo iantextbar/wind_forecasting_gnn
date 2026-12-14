@@ -46,6 +46,27 @@ class SilverConfig:
     # Hourly mean wind above this does not occur at Brazilian wind sites; the plant
     # detail holds readings up to 1,082 m/s, which are sensor errors.
     max_plausible_wind_ms: float = 40.0
+    # Plant-months whose measured wind is not used although ONS flags it valid: the
+    # anemometer is faulty (``11_plant_wind_check`` §3–4: 56 train months in which it
+    # explains the plant's own output worse than ERA5 does). ``id_ons``, first and
+    # last month, both included, by their first day in ONS local time. A fixed list,
+    # not the rule that found it: the rule's other flags fall mostly on sound plants.
+    # Known gap, the user's choice: 6 months inside ``BAEJAB``'s fault (2022-07 →
+    # 2024-09) are not flagged by the rule, so their wind stays valid.
+    faulty_wind_spans: tuple[tuple[str, date, date], ...] = (
+        ("BAEJAB", date(2022, 7, 1), date(2023, 2, 1)),
+        ("BAEJAB", date(2023, 4, 1), date(2023, 5, 1)),
+        ("BAEJAB", date(2023, 8, 1), date(2024, 3, 1)),
+        ("BAEJAB", date(2024, 7, 1), date(2024, 9, 1)),
+        ("MAEDS2", date(2021, 10, 1), date(2022, 5, 1)),
+        ("MAEDS2", date(2022, 7, 1), date(2023, 6, 1)),
+        ("MAEDS2", date(2023, 9, 1), date(2024, 4, 1)),
+        ("PEEPF2", date(2022, 2, 1), date(2022, 3, 1)),
+        ("PEEPF2", date(2022, 10, 1), date(2022, 10, 1)),
+        ("PEEPF2", date(2023, 1, 1), date(2023, 2, 1)),
+        ("PISR03", date(2024, 1, 1), date(2024, 1, 1)),
+        ("PISR03", date(2024, 8, 1), date(2024, 8, 1)),
+    )
     # Output within this many MW of its limit counts as held at the limit: hourly
     # means of half-hourly values, published with three decimals or as whole MW.
     at_limit_tolerance_mw: float = 0.5

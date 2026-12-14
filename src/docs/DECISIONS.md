@@ -19,11 +19,17 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Note:** silver features may only use data available at each row's own timestamp (CLAUDE.md no-leakage rule). Anything fitted on data (scalers, fitted graphs) is fitted per training fold, not in silver.
 
 ### D-002 Gold layer as dense arrays
-`Proposed` · 2026-11-21
+`Decided` · 2026-12-11 (proposed 2026-11-21)
 - **Decision:** gold = arrays on a regular time grid, `[T, N, F]` (`.npy`/memmap or Zarr), plus a missing-data mask. Parquet is used up to silver only.
 - **Why:** windows are contiguous zero-copy slices (`torch.from_numpy`, memmap); the CPU does no per-sample pivoting or filtering (Colab has few cores); missing values are explicit, so loss and metrics are masked consistently.
 - **Trade-off:** larger on disk than Parquet. Nodes commissioned after the start date add padding, which the mask covers.
 - **Revisit if:** disk or Drive space binds → Zarr with compression.
+- 2026-12-11: Proposed → Decided by the user (gold design confirmed with the professor):
+  - **Fold-agnostic:** one hourly axis over the whole study period, split dates as metadata. Nothing fitted is stored; the loader fits scalers, climatologies and the regional fallback on the run's training range.
+  - **Masks:** a per-group "exists" mask (`members_expected > 0`); missing inputs are filled with 0, and `share_present` signals them.
+  - **Precision:** float32 (about 0.2 GB), not fp16.
+  - **Capacity is stored in MW** next to the capacity factor (D-039).
+- 2026-12-14: refined by D-040: one `.npy` per channel; missing inputs stay NaN on disk and the loader fills the 0; the "exists" mask is defined from past rows only; the size is about 0.3 GB, not 0.2.
 
 ### D-003 ERA5 point extraction
 `Decided` · 2026-12-05 (proposed 2026-11-21, amended)
@@ -97,6 +103,12 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - 2026-12-04: Proposed → Decided by the user, rules and thresholds as proposed. A masked value counts as missing: in past inputs it lowers the share of capacity present (D-018 amendment); as a target it is not scored.
 - 2026-12-06: **inputs use causal forms** (decided by the user, D-038): stuck runs and output above capacity are decided with later hours, which an input at T may not use. The target mask applies the rules as above; the input mask flags a stuck run from its third hour and output above the capacity known so far.
 - 2026-12-07: silver reproduces the masked shares at the ONS-node level, except validation (1.62% instead of 1.66%): the EDA masked `CJU_BACLA`'s 720 hours of missing capacity, which have an earlier value to carry forward, so by the rule above they are kept. Details in D-038.
+- 2026-12-11: **commissioning ramp-up is not masked** (decided by the user). New capacity is registered months before it produces (`10_node_behaviour`; 5.5% of train target hours, 39 groups), so the capacity factor sags. Those hours stay in training and in scoring; the models get capacity history as an input instead (D-039). Consequence, to state in the paper: the scores include a drop that is not weather, on the same hours for every model.
+- 2026-12-11: **faulty anemometers** (decided by the user): silver treats the measured wind of a documented list of plant-months as invalid, so it counts neither for the zero-without-cause rule nor for accepting ONS's estimate as training value (D-022).
+  - **List:** the 56 train plant-months that `11_plant_wind_check` §4 flags at the four plants classed faulty: `MAEDS2` 28, `BAEJAB` 21, `PEEPF2` 5, `PISR03` 2.
+  - **Why a list, not the monthly rule:** the rule's other flags fall mostly on sound plants and node-wide events.
+  - **Not yet implemented:** needs a silver rebuild. It is drawn from train only; validation and test faults are not covered. A constant-reading check is still a proposal.
+- 2026-12-14: the faulty-wind list is **only the 56 flagged plant-months** (confirmed by the user; months in GOLD_PLAN.md, G1). Known limit: in `BAEJAB`'s fault (2022-07 → 2024-09) the rule skips 6 months where ERA5 also fits poorly, although the sensor's own R² stays at 0.11–0.32 there. Their wind stays valid. Rejected: filling the two long faults as continuous spans (65 plant-months).
 
 ### D-033 INMET time convention and invalid data
 `Decided` · 2026-11-29
@@ -159,6 +171,34 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Revisit if:** ONS revisions make full rebuilds slow (now 2.5 min): rebuild changed months only, from per-part fingerprints.
 - 2026-12-07: **targets above capacity are kept as they are** (decided by the user): 746 group-hours (0.01%) have `target_capacity_factor_train` > 1.02, 695 of them on limited hours where ONS's estimate exceeds installed capacity (24 exceed 1.1); `target_capacity_factor` reaches 1.69 on the 325 ONS-node hours D-032 keeps because a later capacity explains them. Capping would invent values, and the hours are too few to matter.
 - 2026-12-07: **input shares count published members only** (decided by the user). Counting a member as expected until its last row told the inputs whether a silent member comes back. Now `share_present` and `limited_share` divide by the capacity of the members with a row at that hour (`members_published`); a D-032 mask still lowers the share (216,352 node-hours), a member with no row does not. Rejected: counting members, because reorganizations change counts with nothing missing (49 members stop while their group continues, in 17 groups); counting members from their first row on, because retired members would stay expected (1.06M member-hours); a timeout after the last row, because it would wrongly lower the share for K hours after each of those 49 stops to catch two gaps. Cost, to state in the paper: a silent member is not signalled in the inputs (`CJU_BACLA` 144 h, `CJU_CEESTI` 24 h). Targets keep the span rule, so neither is scored during a gap. Input shares below 1 fall from 4.55% to 4.45% of active train group-hours; targets are unchanged.
+
+### D-039 Target scale and capacity history
+`Open` (target scale) · `Decided` (capacity history) · 2026-12-11
+- **Question (from the professor):** forecast output in MW, normalized like any network input, with capacity history or a moving average as inputs, instead of the capacity factor (CF)?
+- **Capacity history as an input** (decided by the user): every model gets it, known up to the origin. It lets a model discount the ramp-up sag (D-032). Its form is open (e.g. capacity relative to the node's train mean, share added in the last weeks): gold stores capacity in MW and the loader derives the features.
+- **Target scale** (recommended, not decided): keep CF, z-scored per node on the run's training range. Metrics stay in CF (D-022).
+- **Why:** with constant capacity, z-scored MW and z-scored CF are the same numbers. They differ when capacity changes, for nodes without history, and when members are missing: summed MW then drops as if the wind had fallen, while CF is taken over the members present.
+- **Evidence** (quick check, train only: fit 2021-10 → 2023-10, scored 2023-11 → 2024-10, 6 h ahead, pooled MLP without a graph, 3 seeds, hours with every member present; a throwaway script, not in a notebook). RMSE in CF, all groups / smallest 25%:
+  - CF, z-score per node: 0.186 / 0.190; MW, z-score per node: 0.186 / 0.191 (a tie);
+  - MW, one z-score for all nodes: 0.196 / 0.213 (the 15 largest groups would carry about 55% of the squared loss);
+  - MW divided by its 30-day mean: 0.217 / 0.196, unstable across seeds.
+- **Capacity drift:** capacity is more than 25% above its train mean in about 12% of active group-hours in validation and in test, so a per-node MW scaler goes stale there.
+- **Requires:** a capacity column in silver's `node_hour`, which has none.
+- **Revisit if:** the target scale matters once the graph is in the model (not tested).
+- 2026-12-14: **the target scale is left open by the user**, to be compared once the first real model runs. Gold stores both CF and capacity in MW (D-040), so the choice is a loader setting.
+
+### D-040 Gold layout and build
+`Decided` · 2026-12-14
+- **Decision** (by the user; full spec, components and exit criteria in [GOLD_PLAN.md](GOLD_PLAN.md)):
+  - **One `.npy` per channel**, found by name, in `inputs/`, `targets/`, `weather/` and `static/`. Why: experiments differ in which channels they use, a name cannot be mistaken for another by position, and adding a channel rewrites no other file. Rejected: one stacked array per role (channels by position); Zarr (a dependency and chunk tuning, for data that fits in memory).
+  - **NaN on disk where there is no value.** The loader fits scalers on real values, scales, then fills 0. Why: a 0 stored before z-scoring would become a strongly negative value, like a calm, and a forgotten mask would train on it silently. Models still see 0 with `share_present` = 0 (D-002). Shares are stored as 0 where silver has none.
+  - **A registry of channels and one generic build.** All of gold is rebuilt and swapped in together, so its arrays always come from the same silver. Runs record a hash of the content (D-015), which does not change when only code does. Rejected: a build and a fingerprint per array, as in silver.
+  - **`exists` from the past only:** true once a group has published a row. `members_expected > 0` looks ahead, since a member's span ends at its last row. Both give the same values today, because no group retires.
+  - **Pairwise arrays are `[dst, src]`,** as D-006's edge masks; bearings go from source to destination.
+  - **Model-agnostic:** gold holds no choice that belongs to one model or run (window, horizon, scaler, fill value, adjacency, calendar encoding, tensor order). It covers every baseline, control and ladder step 1–6.
+  - **Not covered yet:** weather nodes (D-019, ladder step 7) and back-trajectories (D-036) need ERA5 on grid cells. Arrays declare named axes, so cells can be added without changing the others, after the go/no-go of 31 December.
+- **Trade-off:** the loader stacks channels at run start instead of slicing one file.
+- **Revisit if:** the channels no longer fit in memory.
 
 ## Graph and model
 
@@ -232,6 +272,9 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - 2026-12-04: amended by the user: every model also gets each node's past curtailment flag as an input channel (only up to the forecast origin). Open: whether ONS publishes the limit in real time or only after the fact.
 - 2026-12-05: farm nodes still carry no weather. The weather-node variant (D-019) adds a second node type, ERA5 cells, that carries weather as its features; weather still reaches farms only through edges. Proposed: state the curtailment-flag availability together with the ERA5 assumption (D-023), as one hindcast assumption.
 - 2026-12-05: **accepted by the user**: the paper states one hindcast assumption covering both the past curtailment flag and ERA5 at t (D-023): inputs are used as published after the fact. Whether ONS publishes the limit in real time is still worth checking, because it decides how the assumption is worded, not the design.
+- 2026-12-11: amended by the user: every model also gets **capacity history** as an input (D-039).
+- 2026-12-11: **terrain variables to be tested as static node features** (suggested by the professor: they do not change, but may help tell nodes apart). Every model in a comparison gets them or none does, otherwise their effect mixes with that of the edges. With 152 nodes they can also act as a node identifier (*inference*), so a gain does not by itself show that terrain matters. Variables and source are open; gold does not wait for them.
+- 2026-12-14: **the reason of the current curtailment is an input** (decided by the user): three past-only channels, the share of the group's capacity limited for reliability (CNF), oversupply (ENE) and external (REL) reasons. Every model gets them. Evidence: `15_shared_curtailment_and_gaps` (the reason lowers the log loss of predicting later curtailment by 4–5% at 4–8 h). Silver columns: GOLD_PLAN.md, G1.
 
 ### D-019 Heterogeneous farm + weather-station graph
 `Decided` · 2026-11-21 (reworked 2026-12-05: ERA5 cells instead of stations)
@@ -297,10 +340,11 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 ## Training and efficiency
 
 ### D-008 Windows sliced by index
-`Proposed` · 2026-11-21
+`Decided` · 2026-12-11 (proposed 2026-11-21)
 - **Decision:** store each series once and slice windows by start index; never materialise windows in advance. If the gold tensors fit in GPU memory, keep them there and slice on the GPU.
 - **Why:** removes duplicate storage and the CPU data loader as a bottleneck.
 - 2026-12-10: **which origins** (decided by the user): training uses only origins with at least one valid target among horizons 1–12; evaluation keeps every origin and lets the masks decide what is scored.
+- 2026-12-11: Proposed → Decided by the user, with the gold design (D-002).
 
 ### D-009 Precision picked from the detected GPU
 `Proposed` · 2026-11-21
@@ -353,6 +397,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Decision:** run the data pipeline where RAM is largest and the disk persists (probably the local machine). Train on Colab, reading the gold layer from Drive.
 - **Requires:** a compact gold layer (fp16, only the variables used) because of the 15 GB Drive limit.
 - 2026-12-09: training is split between Colab and the IME server (D-015). On the server the gold layer is copied to `/var/fasttmp` (local SSD; the network home must not be used for program I/O) and checkpoints go to the home directory.
+- 2026-12-11: the fp16 requirement is dropped: gold is about 0.2 GB in float32 (D-002). Where things run is still `Proposed` (D-015).
 
 ### D-015 Experiment compute budget
 `Proposed` · 2026-12-09 (opened 2026-11-21; pending the IME admins' answers)
@@ -400,6 +445,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - 2026-11-27: `04_curtailment`: the splits also differ in *why* output is limited: reliability limits (CNF) dominate train (58% of limited half-hours), energy limits (ENE, in daylight) dominate test (65%). Status unchanged; whether this needs a different split depends on D-022.
 - 2026-12-04: kept by the user after `04_curtailment` and D-022. With available power as the target, the target means the same in every split; what still shifts is the past curtailment flag (10.1% of train half-hours, 41.0% of test) and which hours the main score uses (test daylight under-represented). The shift is reported, with metrics by hour of day. Rejected: an earlier test year (shrinks train to about two years and tests a past regime) and random or blocked splits (neighbouring hours leak between splits). Rolling origins within the test year stay optional (D-021).
 - 2026-12-10: **boundaries** (decided by the user): a training sample whose forecast targets fall in validation is dropped, and likewise a validation sample whose targets fall in test. Inputs may reach back across a boundary (past data). Cost: 12 h of origins per boundary.
+- 2026-12-11: final runs are refitted on train + validation before the test evaluation (D-021).
 
 ### D-021 Folds and seeds
 `Decided` · 2026-12-05 (proposed 2026-11-21; seed count may rise with D-015)
@@ -412,6 +458,10 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **Diebold–Mariano test** on the test-period errors for the key pairs of the ladder (each step against the one before, and the proposed model against the strongest baseline), per horizon band, with a variance estimate that allows for autocorrelated errors (forecast errors overlap across horizons and hours). It gives significance from variation over time; the seeds give it from training randomness. Both are reported.
   - **Why:** the gaps the paper claims are likely small (in the northeast the hourly and fixed graphs agree in 93% of edge-hours, D-004), and D-011 forbids claiming a gap smaller than the seed spread, which needs more than one seed to measure. Seeds multiply the cost, so they are spent only on final runs.
   - Folds: one chronological split (D-020); rolling origins stay optional.
+- 2026-12-11: **final runs refit on train + validation** (decided by the user, confirmed by the professor). The design is chosen on validation as before; each final run is then retrained on train + validation and evaluated once on test (D-027).
+  - **Why:** the final model sees validation's curtailment regime (about 40% of hours, against 10% in train) and 4 of the 5 groups without train hours.
+  - **Cost:** about a third more run time, and no early stopping: the number of epochs is fixed from the run fitted on train alone. Scalers and climatologies are refitted on the same range.
+  - **Requires:** every baseline is refitted the same way.
 
 ### D-022 Horizon and metrics
 `Decided` · 2026-11-21
@@ -435,6 +485,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - 2026-12-04: **horizon** (decided by the user, before any model result). Main band 4–8 h; results reported for 1–12 h, which costs nothing since the model forecasts all horizons at once. Below about 4 h persistence leaves little to gain; 4–8 h is intraday. Headline: skill against persistence with the daily cycle added back (`CF(t) − mean(t) + mean(t + h)`, means per node, month and hour, fitted on train), the best simple forecast at 4–8 h (`07` §1), averaged over 4–8 h. No weather forecasts as inputs: day-ahead is out of scope.
   - **Evidence:** `07_spatiotemporal_structure` §4 (train, best node chosen on the first half and scored on the second): beyond a node's own anomaly at t, the best upstream node's anomaly at t adds a median 0.03 R² at 4–10 h, about 5% of the variance the node's own history leaves (own R² 0.45 at 4 h, 0.24 at 8 h). The best upstream node beats the best downstream one at 74–75% of 68 nodes at 2–4 h, 68–71% at 5–8 h and 60–62% at 9–12 h (50% if direction did not matter). It stays about 100 km away instead of moving farther as h grows, so the signal at 4–8 h is not plain advection from far upstream (*inference*). Single best node, linear, static SIGEL direction: a graph combining many nodes may gain more (not tested).
 - 2026-12-04: Proposed → Decided (horizon, metrics and curtailed steps).
+- 2026-12-11: results by hour of day and by season confirmed by the professor. The other proposed metrics (ramp hours, censored score, no curtailed neighbour, capacity-weighted error) are decided later: they come from the same forecasts, so they cost no extra runs.
 
 ### D-023 ERA5 reanalysis leakage
 `Decided` · 2026-11-21

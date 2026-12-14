@@ -30,7 +30,7 @@ import polars as pl
 
 from scripts.bronze.build import META_FILENAME as BRONZE_META_FILENAME
 from scripts.eda.silver import era5_speed, hour_of_half_hour, scan, split_of
-from scripts.silver.build import LayerReader
+from scripts.silver.build import META_FILENAME, LayerReader
 from scripts.silver.config import SilverConfig
 from scripts.silver.nodes import CONJUNTO, DETAIL, GROUP, NODE, ONS_TIME, PLANT, node_of
 from scripts.silver.target import (
@@ -593,6 +593,20 @@ def impact_hours(
     )
 
 
+def require_unfiltered_wind(paths: DataPaths) -> None:
+    """Raise if ``ons_node_halfhour`` already leaves out ``faulty_wind_spans``:
+    :func:`impact_hours` subtracts the faulty plants' wind from its sums, which
+    would then remove it twice."""
+    meta = paths.silver / "ons_node_halfhour" / META_FILENAME
+    spans = json.loads(meta.read_text())["config"].get("faulty_wind_spans")
+    if spans:
+        raise ValueError(
+            f"silver at {paths.silver} was built without the faulty plants' wind "
+            f"({len(spans)} faulty_wind_spans); build it with faulty_wind_spans=() "
+            "under another data root to measure the impact"
+        )
+
+
 def faulty_impact(
     paths: DataPaths,
     faulty: pl.DataFrame,
@@ -602,8 +616,10 @@ def faulty_impact(
     """:func:`impact_hours` for the plant-months in ``faulty`` (``id_ons``,
     ``node``, ``month``) with hour labels up to ``end`` (UTC, the train end).
 
-    Reads only the listed plants and their nodes, so it stays small.
+    Reads only the listed plants and their nodes, so it stays small. Silver must
+    have been built with ``faulty_wind_spans=()`` (:func:`require_unfiltered_wind`).
     """
+    require_unfiltered_wind(paths)
     config = config or SilverConfig()
     reader = LayerReader(paths)
     plants = faulty[PLANT].unique().to_list()

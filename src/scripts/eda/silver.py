@@ -25,6 +25,10 @@ from scripts.silver.build import META_FILENAME, LayerReader
 from scripts.silver.config import SilverConfig
 from scripts.silver.nodes import CONJUNTO, DETAIL, GROUP, NODE, ONS_TIME, PLANT, node_of
 from scripts.silver.schemas import MAX_INPUT_CAPACITY_FACTOR
+
+# ``SPLIT_NAMES`` is re-exported: notebooks read the splits from this module.
+from scripts.silver.splits import SPLIT_NAMES as SPLIT_NAMES
+from scripts.silver.splits import SPLITS, split_of
 from scripts.silver.target import valid_wind_reading
 from scripts.silver.time import (
     HALF_HOUR,
@@ -41,13 +45,6 @@ from scripts.utils.paths import DataPaths
 
 logger = logging.getLogger(__name__)
 
-# D-020: chronological splits, Brasília local time, each [previous end, end).
-SPLITS: tuple[tuple[str, datetime], ...] = (
-    ("train", datetime(2024, 11, 1)),
-    ("validation", datetime(2025, 11, 1)),
-    ("test", datetime(2026, 11, 1)),
-)
-SPLIT_NAMES = tuple(name for name, _ in SPLITS)
 # Meteorological seasons by local month; named by months, not by "summer", so the
 # southern-hemisphere reading is unambiguous.
 SEASONS: dict[int, str] = {
@@ -117,20 +114,6 @@ def ons_hours_with_regions(paths: DataPaths, columns: Sequence[str]) -> pl.LazyF
 
 
 # --- calendar keys --------------------------------------------------------------
-
-
-def split_of(col: str = TIME) -> pl.Expr:
-    """D-020 split of an end-labelled UTC time.
-
-    An interval [label − step, label) starts before a local bound B iff label ≤ B
-    in UTC, for labels and bounds on the step's grid; no step is needed.
-    """
-    expr = pl.lit(None, dtype=pl.String)
-    for name, end in reversed(SPLITS):
-        expr = (
-            pl.when(pl.col(col) <= local_to_utc(end)).then(pl.lit(name)).otherwise(expr)
-        )
-    return expr.alias("split")
 
 
 def with_calendar(frame: pl.LazyFrame, step: timedelta = HOUR) -> pl.LazyFrame:

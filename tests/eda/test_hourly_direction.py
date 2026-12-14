@@ -443,3 +443,25 @@ def test_regime_lags_measure_each_regime_on_its_own_hours():
 
     assert lags[0][0] == pytest.approx(1.0, abs=0.2)
     assert lags[1][0] == pytest.approx(3.0, abs=0.2)
+
+
+def test_leader_table_has_no_leader_without_shared_hours():
+    # The groups never have a value in the same hour.
+    x = np.full((200, 2), np.nan)
+    x[:100, 0] = x[100:, 1] = np.random.default_rng(0).standard_normal(100)
+    u, v = np.full((200, 2), 5.0), np.zeros((200, 2))
+    pairs = pl.DataFrame(
+        {
+            "i": [0, 1],
+            "j": [1, 0],
+            "distance_km": [100.0, 100.0],
+            "bearing_deg": [90.0, 270.0],
+            "upwind": [True, False],
+        }
+    )
+
+    table = hd.leader_table(x, u, v, pairs, 4)
+
+    assert table["leader_upwind_sigel"].null_count() == table.height
+    summary = hd.leader_summary(table, 20, 0)
+    assert summary["cells"].to_list() == [0] * summary.height

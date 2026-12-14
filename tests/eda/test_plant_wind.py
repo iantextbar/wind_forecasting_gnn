@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime, timedelta
 
 import numpy as np
@@ -9,7 +10,9 @@ import polars as pl
 import pytest
 
 from scripts.eda import plant_wind as pw
+from scripts.silver.build import META_FILENAME
 from scripts.silver.config import SilverConfig
+from scripts.utils.paths import DataPaths
 
 UTC_US = pl.Datetime("us", "UTC")
 CONFIG = SilverConfig()
@@ -333,3 +336,18 @@ def test_binned_r2_is_null_for_stuck_output():
 
     assert fit["r2_measured"] is None
     assert fit["r2_era5"] is None
+
+
+@pytest.mark.parametrize("spans", [[], [["P1", "2022-01-01", "2022-01-01"]]])
+def test_impact_needs_silver_with_the_faulty_wind_still_in(tmp_path, spans):
+    paths = DataPaths(tmp_path)
+    table = paths.silver / "ons_node_halfhour"
+    table.mkdir(parents=True)
+    meta = {"config": {"faulty_wind_spans": spans}}
+    (table / META_FILENAME).write_text(json.dumps(meta))
+
+    if spans:
+        with pytest.raises(ValueError, match="faulty_wind_spans"):
+            pw.require_unfiltered_wind(paths)
+    else:
+        pw.require_unfiltered_wind(paths)

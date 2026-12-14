@@ -686,7 +686,8 @@ def regime_kernel_fits(
 
     ``pairs``: unordered pairs (``i < j``, ``distance_km``); ``variants``: name to
     ``[T, N]`` anomalies; ``regime``: ``[T]`` as :func:`speed_terciles`; ``levels``:
-    regime name to its code.
+    regime name to its code. ``a``, ``length_km`` and ``floor`` are null where the
+    fit fails.
     """
     kernel = next(k for k in KERNELS if k.name == "exponential + floor")
     rows = []
@@ -695,9 +696,8 @@ def regime_kernel_fits(
             corr = lagged_correlations(x, 0, source_hours=regime == level)
             r = pair_values(corr[0], pairs)
             ok = ~np.isnan(r)
-            a, length, floor = fit_kernel(
-                kernel, pairs["distance_km"].to_numpy()[ok], r[ok]
-            )
+            params = fit_kernel(kernel, pairs["distance_km"].to_numpy()[ok], r[ok])
+            a, length, floor = (None, None, None) if params is None else params
             rows.append(
                 {
                     "variant": name,
@@ -708,7 +708,10 @@ def regime_kernel_fits(
                 }
             )
 
-    return pl.DataFrame(rows)
+    return pl.DataFrame(
+        rows,
+        schema_overrides={c: pl.Float64 for c in ("a", "length_km", "floor")},
+    )
 
 
 def axis_class() -> pl.Expr:
