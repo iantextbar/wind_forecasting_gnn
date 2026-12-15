@@ -33,8 +33,8 @@ from scripts.silver.target import valid_wind_reading
 from scripts.silver.time import (
     HALF_HOUR,
     HOUR,
-    ONS_TIME_ZONE,
     TIME,
+    local_start,
     local_to_utc,
     month_windows,
     ons_bounds,
@@ -118,7 +118,7 @@ def ons_hours_with_regions(paths: DataPaths, columns: Sequence[str]) -> pl.LazyF
 
 def with_calendar(frame: pl.LazyFrame, step: timedelta = HOUR) -> pl.LazyFrame:
     """Add ``split``, ``month``, ``hour`` (local, interval start) and ``season``."""
-    start = (pl.col(TIME) - step).dt.convert_time_zone(ONS_TIME_ZONE)
+    start = local_start(pl.col(TIME), step)
 
     return frame.with_columns(
         split_of(),
@@ -222,11 +222,7 @@ def active_means(
         lf = lf.join(group_regions, on=GROUP, how="left")
     if "month_start" in by:
         lf = lf.with_columns(
-            (pl.col(TIME) - HOUR)
-            .dt.convert_time_zone(ONS_TIME_ZONE)
-            .dt.truncate("1mo")
-            .dt.date()
-            .alias("month_start")
+            local_start(pl.col(TIME)).dt.truncate("1mo").dt.date().alias("month_start")
         )
 
     return (
@@ -996,10 +992,7 @@ def reference_error_sums(
             pl.when(pl.col("wind_readings") > 0)
             .then((wind / wind_bin_ms).floor() * wind_bin_ms)
             .alias("wind_bin"),
-            (pl.col(TIME) - HALF_HOUR)
-            .dt.convert_time_zone(ONS_TIME_ZONE)
-            .dt.hour()
-            .alias("hour"),
+            local_start(pl.col(TIME), HALF_HOUR).dt.hour().alias("hour"),
             error.alias("error"),
         )
         .group_by("wind_valid", "wind_bin", "hour")

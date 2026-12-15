@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -19,6 +20,22 @@ def sha256_file(path: Path) -> str:
     with path.open("rb") as handle:
         while chunk := handle.read(_HASH_CHUNK_BYTES):
             digest.update(chunk)
+
+    return digest.hexdigest()
+
+
+def hash_sources(sources: Iterable[Path]) -> str:
+    """SHA-256 over Python source files, names included.
+
+    Each of ``sources`` is a file, or a folder standing for the files directly in
+    it. Hashing the files, not asking git, also catches uncommitted edits and works
+    on Colab.
+    """
+    digest = hashlib.sha256()
+    for source in sources:
+        for path in sorted(source.glob("*.py")) if source.is_dir() else [source]:
+            digest.update(f"{path.parent.name}/{path.name}".encode())
+            digest.update(path.read_bytes())
 
     return digest.hexdigest()
 

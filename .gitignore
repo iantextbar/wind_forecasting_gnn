@@ -17,6 +17,8 @@ src/data/raw/*/*
 src/data/bronze/
 src/data/silver/
 src/data/gold/
+# Silver rebuilt without the faulty-wind list, for notebook 11's impact section.
+src/data/unfiltered_wind/
 # EDA figure exports; the notebooks keep their outputs (committed), these are rebuilt.
 src/data/figures/
 # Per-source profiles, rebuilt by `python -m scripts.eda.profile`.

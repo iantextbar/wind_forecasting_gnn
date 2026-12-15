@@ -23,16 +23,18 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
+from pathlib import Path
 
 import polars as pl
 
 from scripts.bronze.build import META_FILENAME as BRONZE_META_FILENAME
 from scripts.eda.silver import era5_speed, hour_of_half_hour, scan, split_of
-from scripts.silver.build import META_FILENAME, LayerReader
+from scripts.silver.build import META_FILENAME, LayerReader, build_all
 from scripts.silver.config import SilverConfig
 from scripts.silver.nodes import CONJUNTO, DETAIL, GROUP, NODE, ONS_TIME, PLANT, node_of
+from scripts.silver.tables import TABLES
 from scripts.silver.target import (
     UNEXPLAINED_ZERO,
     valid_wind_reading,
@@ -41,9 +43,9 @@ from scripts.silver.target import (
 from scripts.silver.time import (
     HALF_HOUR,
     HOUR,
-    ONS_TIME_ZONE,
     TIME,
     Window,
+    local_start,
     local_to_utc,
     ons_interval_end,
 )
@@ -110,13 +112,7 @@ def month_labels(start: datetime, end: datetime) -> Window:
 
 def local_month(col: str = TIME) -> pl.Expr:
     """Local month (first day, a date) of the interval that ends at ``col``."""
-    return (
-        (pl.col(col) - HOUR)
-        .dt.convert_time_zone(ONS_TIME_ZONE)
-        .dt.truncate("1mo")
-        .dt.date()
-        .alias(MONTH)
-    )
+    return local_start(pl.col(col)).dt.truncate("1mo").dt.date().alias(MONTH)
 
 
 def plant_hours(detail: pl.LazyFrame, config: SilverConfig) -> pl.LazyFrame:
@@ -127,8 +123,9 @@ def plant_hours(detail: pl.LazyFrame, config: SilverConfig) -> pl.LazyFrame:
     (``flg_geracaorestrita == 0``) and both have output, so curtailment does not
     cut the wind–output link. Returns ``id_ons``, ``node``, ``time`` (UTC, end of
     the hour), ``output_mw`` (mean, negatives set to 0 as in D-032), ``wind_ms``
-    (mean of the readings that pass silver's rule, :func:`valid_wind_reading`;
-    null if none does), ``wind_readings`` (0–2) and ``agent_share`` (share of
+    (mean of the readings that pass :func:`valid_wind_reading`; null if none does.
+    Silver's ``faulty_wind_spans`` are **not** left out: this check is how they are
+    found), ``wind_readings`` (0–2) and ``agent_share`` (share of
     half-hours whose wind comes from the plant's owner).
     """
     aliases = dict(config.node_aliases)
@@ -448,8 +445,9 @@ def plant_halfhours(detail: pl.LazyFrame, config: SilverConfig) -> pl.LazyFrame:
 
     ``flag_ok``: ONS's flag says valid (``flg_dadoventoinvalido == 0``), which is
     what D-022's training value requires on a limited half-hour. ``wind_sum_ms``
-    and ``wind_readings``: its readings that pass silver's rule, as summed into
-    the node's mean wind (duplicated rows count twice there, so here too).
+    and ``wind_readings``: its readings that pass :func:`valid_wind_reading`, as
+    summed into the node's mean wind by a silver built without
+    ``faulty_wind_spans`` (duplicated rows count twice there, so here too).
     """
     aliases = dict(config.node_aliases)
     wind_ok = valid_wind_reading(config)
@@ -593,6 +591,29 @@ def impact_hours(
     )
 
 
+# What :func:`faulty_impact` and :func:`train_target_totals` read, in build order.
+UNFILTERED_TABLES = ("node_members", "ons_node_halfhour", "ons_node_hour")
+
+
+def build_unfiltered_silver(paths: DataPaths, root: Path) -> DataPaths:
+    """Build :data:`UNFILTERED_TABLES` with ``faulty_wind_spans=()`` under ``root``,
+    reading the bronze of ``paths``, and return that root's paths.
+
+    The impact of the faulty plants' wind can only be measured against silver that
+    still holds it. A separate root keeps the pipeline's own silver untouched;
+    tables already up to date there are skipped.
+    """
+    unfiltered = DataPaths(root)
+    root.mkdir(parents=True, exist_ok=True)
+    if not unfiltered.bronze.exists():
+        unfiltered.bronze.symlink_to(paths.bronze.resolve(), target_is_directory=True)
+
+    config = replace(SilverConfig(), faulty_wind_spans=())
+    build_all(TABLES, unfiltered, config, UNFILTERED_TABLES)
+
+    return unfiltered
+
+
 def require_unfiltered_wind(paths: DataPaths) -> None:
     """Raise if ``ons_node_halfhour`` already leaves out ``faulty_wind_spans``:
     :func:`impact_hours` subtracts the faulty plants' wind from its sums, which
@@ -602,8 +623,8 @@ def require_unfiltered_wind(paths: DataPaths) -> None:
     if spans:
         raise ValueError(
             f"silver at {paths.silver} was built without the faulty plants' wind "
-            f"({len(spans)} faulty_wind_spans); build it with faulty_wind_spans=() "
-            "under another data root to measure the impact"
+            f"({len(spans)} faulty_wind_spans); measure the impact on the silver "
+            "that build_unfiltered_silver returns"
         )
 
 
@@ -617,7 +638,7 @@ def faulty_impact(
     ``node``, ``month``) with hour labels up to ``end`` (UTC, the train end).
 
     Reads only the listed plants and their nodes, so it stays small. Silver must
-    have been built with ``faulty_wind_spans=()`` (:func:`require_unfiltered_wind`).
+    have been built with ``faulty_wind_spans=()`` (:func:`build_unfiltered_silver`).
     """
     require_unfiltered_wind(paths)
     config = config or SilverConfig()
@@ -672,7 +693,11 @@ def faulty_impact(
 
 def train_target_totals(paths: DataPaths, end: datetime) -> dict[str, int]:
     """Train ONS node-hours: limited with a training value, and zero-output hours
-    (and those D-032 masks as zero without cause), for scale."""
+    (and those D-032 masks as zero without cause), for scale.
+
+    Like :func:`faulty_impact`, needs silver built without ``faulty_wind_spans``.
+    """
+    require_unfiltered_wind(paths)
     frame = (
         LayerReader(paths)
         .silver(

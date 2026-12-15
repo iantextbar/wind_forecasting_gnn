@@ -5,9 +5,29 @@
 | Component | Branch | Status |
 |---|---|---|
 | G0 decisions | `gold` | `Done` 2026-12-14 |
-| G1 silver change | `gold-silver` | `Not started` |
-| G2 store, G4 static arrays | `gold-store` | `Not started` |
-| G3 hourly arrays, G5 build and acceptance | `gold-build` | `Not started` |
+| G1 silver change | `gold-silver` | `Done` 2026-12-14 (merged straight to `main`, PR #7) |
+| G2 store, G4 static arrays | `gold-store` | `Done` 2026-12-14 (merged into `gold`, PR #9) |
+| G3 hourly arrays, G5 build and acceptance | `gold-build` | `Done` 2026-12-14 (merged into `gold`, PR #10) |
+
+**Results**
+- **G2:** the exit criteria are covered by `tests/gold/test_store.py`, which passes.
+- **G4, on real silver:** 152 groups in silver's order; distance symmetric with a zero diagonal, within 0.0002 km of `eda.silver.group_pairs` over 11,476 pairs; bearing NaN only on the diagonal. Over 1,080 RN → CE pairs the median bearing is 300°, and 99.8% lie between west and north-west (247.5–337.5°). The due-east case is in `tests/gold/test_static.py`.
+- **G3, on real silver:** 12 channels on 44,568 h × 152 groups; `exists` has 6,227,880 true hours. The truncation test is in `tests/gold/test_hourly.py`.
+- **G5, on real silver:** the split lengths match; coverage is within 0.1 points of §4's table (`targets/training` on train reads 89.4%, not 89.5%).
+- **S1–S8, on `gold` after PR #10** (content hash `9d41d2c7…`, format version 2, 478 tests pass):
+
+| # | Result |
+|---|---|
+| S1 | All 12 channels equal silver on 6,774,336 group-hours, with matching nulls |
+| S2 | Truncation test passes |
+| S3 | Forced rebuilds gave the same content hash; an unchanged build was skipped |
+| S4 | Persistence RMSE on train matches silver for h = 1–12 |
+| S5 | A copy of the real gold verifies; a changed byte in it is caught |
+| S6 | 33 s under the 2.2 GB cap; 292 MB on disk |
+| S7 | `tests/gold/test_model_views.py` passes |
+| S8 | D-040 is final; ROADMAP.md and CLAUDE.md are updated |
+
+- **Changed after review:** `verify()` also checks the content hash (split ranges and axis labels); gold is verified before a build is skipped; silver built from an older version of its inputs is refused.
 
 ## Context
 Silver is done and the gold design was confirmed with the professor (2026-12-11). Gold will be built in **several separate sessions**, so they need one spec that fixes the format, the interfaces between components, and what "done" means. Gold must serve every model in the paper unchanged.
@@ -82,7 +102,7 @@ gold/
 | `static/bearing_deg` | ° from north, src → dst | `nodes` positions | diagonal NaN |
 
 - **Shares are 0, not NaN, where silver is null:** nothing is present or known to be limited there (D-018, D-038).
-- **`exists` uses only the past.** The earlier proposal, `members_expected > 0`, looks ahead (a span ends at the last row). Both give the same values today, because no group retires.
+- **`exists` uses only the past.** The earlier proposal, `members_expected > 0`, looks ahead (a span ends at the last row). They differ on 24 group-hours: `CJU_BAALV` has no expected member on 2022-05-31 (local), inside its span, and `exists` stays true there.
 - **Node order:** `stable_group`, ascending. `nodes.parquet` holds `stable_group`, `region`, `state`, `latitude`, `longitude`, `position_source`, `prevailing_from_deg`.
 - **The 7 groups without a SIGEL direction stay null.** ERA5's train-mean stand-in is fitted, so the edge builder computes it.
 - **`[dst, src]`** matches D-006's edge masks. The EDA has four geometry versions, two of which disagree, so this one is tested.
@@ -130,12 +150,12 @@ class GoldStore:                       # numpy + polars only, no torch
     split(name) -> slice               # "train", "validation", "test"
     names(role) -> list[str]
     array("inputs/capacity_factor") -> np.ndarray   # read-only
-    verify() -> None                   # checksums, e.g. after copying to a server
+    verify() -> None                   # checksums and content hash, e.g. after a copy
 ```
 
-**`_gold_meta.json`:** format version; build fingerprint (silver fingerprints, registry, code hash); **`content_hash`** over all array checksums; split index ranges; per array its named axes, shape, dtype, unit, role, description, missing count and SHA-256; git commit; raw download-time ranges carried from silver.
+**`_gold_meta.json`:** format version; build fingerprint (silver fingerprints, registry, code hash); **`content_hash`** over the axis labels, all array checksums and the split index ranges (non-overlapping, in time order); per array its named axes, shape, dtype, unit, role, description, missing count and SHA-256; git commit; raw download-time ranges carried from silver.
 
-Training runs record `content_hash`, not the build fingerprint: it changes only when the data does, so a comment edit does not invalidate checkpoints (D-015).
+Training runs record `content_hash`, not the build fingerprint: it changes only when the data or the splits do, so a comment edit does not invalidate checkpoints (D-015).
 
 ### Rules the later loader must follow
 1. Fit scalers on finite values of the run's training range, scale, then fill 0.
@@ -217,7 +237,7 @@ Files: `gold/channels.py` (registry), `gold/hourly.py`.
 **Exit:**
 - All 12 channels are built; a shuffled or incomplete part raises an error.
 - S1 holds on the real data.
-- `exists` has 6,227,856 true hours.
+- `exists` has 6,227,880 true hours.
 - `share_present == 0` exactly where `capacity_factor` is NaN.
 - S2's truncation test passes from synthetic bronze through silver to gold (reuse `tests/silver/silver_synthetic.py`).
 

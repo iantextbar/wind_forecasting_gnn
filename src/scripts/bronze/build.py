@@ -39,7 +39,7 @@ from scripts.utils.checks import (
 )
 from scripts.utils.files import swap_into_place
 from scripts.utils.paths import DataPaths
-from scripts.utils.provenance import git_commit, sha256_file
+from scripts.utils.provenance import git_commit, hash_sources, sha256_file
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,16 @@ PARQUET_COMPRESSION = "zstd"
 
 # Hidden files (.gitkeep) are placeholders, never data.
 HIDDEN_PREFIX = "."
+
+# The code that reads, casts and sorts the values: a change here rebuilds every
+# source. Specs and schemas are left out, since each source's own reaches its
+# fingerprint through ``SourceSpec.fingerprint``, and so are the shared utils,
+# which check and count but change no value: a full rebuild takes hours.
+_BRONZE_DIR = Path(__file__).resolve().parent
+_CODE = tuple(
+    _BRONZE_DIR / name
+    for name in ("build.py", "casting.py", "readers.py", "raw_formats")
+)
 
 
 class BronzeBuildError(RuntimeError):
@@ -143,10 +153,10 @@ def build_bronze(
 ) -> BronzeReport:
     """Build ``bronze/<spec.name>/`` from the spec's raw folder.
 
-    Skipped when the existing output was built from the same spec and the same raw
-    file hashes, unless ``force``. Code changes are not detected: pass ``force``
-    after changing the casting or build logic. ``run_log`` names the saved log
-    file of this run, if any; it is recorded in the metadata.
+    Skipped when the existing output was built from the same spec, the same raw
+    file hashes and the same reading and casting code (:func:`code_hash`), unless
+    ``force``. ``run_log`` names the saved log file of this run, if any; it is
+    recorded in the metadata.
     """
     raw_files = find_raw_files(spec, paths.raw)
     logger.info("%s: hashing %d raw file(s)", spec.name, len(raw_files))
@@ -428,9 +438,16 @@ def _rename_to_parts(staging: Path, ordered: list[FileReport]) -> None:
         staged.rename(staging / PART_NAME_TEMPLATE.format(index=index))
 
 
+def code_hash() -> str:
+    """SHA-256 over the source files that shape bronze's values."""
+    return hash_sources(_CODE)
+
+
 def _fingerprint(spec: SourceSpec, hashes: Mapping[str, str]) -> str:
     inputs = dict(sorted(hashes.items()))
-    payload = json.dumps({"spec": spec.fingerprint(), "inputs": inputs})
+    payload = json.dumps(
+        {"spec": spec.fingerprint(), "inputs": inputs, "code": code_hash()}
+    )
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -457,6 +474,7 @@ def _metadata(
         "source": spec.name,
         "built_at_utc": datetime.now(UTC).isoformat(timespec="seconds"),
         "fingerprint": fingerprint,
+        "code_hash": code_hash(),
         "git_commit": git_commit(),
         "run_log": run_log,
         "polars_version": pl.__version__,

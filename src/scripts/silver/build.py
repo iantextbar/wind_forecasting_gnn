@@ -34,7 +34,7 @@ from scripts.silver.config import SilverConfig
 from scripts.silver.time import TIME, Window, hour_grid, month_windows, study_window
 from scripts.utils.files import swap_into_place
 from scripts.utils.paths import DataPaths
-from scripts.utils.provenance import git_commit
+from scripts.utils.provenance import git_commit, hash_sources
 
 logger = logging.getLogger(__name__)
 
@@ -44,8 +44,7 @@ PART_NAME_TEMPLATE = "part-{index:05d}.parquet"
 PARQUET_COMPRESSION = "zstd"
 BRONZE, SILVER = "bronze", "silver"
 
-# The code a silver table depends on: a change here rebuilds every table. Hashing
-# the files, not asking git, also catches uncommitted edits and works on Colab.
+# The code a silver table depends on: a change here rebuilds every table.
 _CODE_DIRS = (
     Path(__file__).resolve().parent,
     Path(__file__).resolve().parents[1] / "utils",
@@ -321,10 +320,7 @@ def input_fingerprints(table: SilverTable, paths: DataPaths) -> dict[str, dict]:
     """
     inputs = {}
     for ref in table.inputs:
-        layer, name = ref.split("/", 1)
-        directory = (paths.bronze if layer == BRONZE else paths.silver) / name
-        meta_file = BRONZE_META_FILENAME if layer == BRONZE else META_FILENAME
-        meta = _read_metadata(directory, meta_file)
+        meta = input_metadata(paths, ref)
         if meta is None:
             raise SilverBuildError(f"{table.name}: input {ref} has not been built")
 
@@ -340,15 +336,20 @@ def input_fingerprints(table: SilverTable, paths: DataPaths) -> dict[str, dict]:
     return inputs
 
 
+def input_metadata(paths: DataPaths, ref: str) -> dict | None:
+    """Metadata of an input, ``"bronze/<source>"`` or ``"silver/<table>"``; None
+    if it has not been built.
+    """
+    layer, name = ref.split("/", 1)
+    if layer == BRONZE:
+        return _read_metadata(paths.bronze / name, BRONZE_META_FILENAME)
+
+    return _read_metadata(paths.silver / name)
+
+
 def code_hash() -> str:
     """SHA-256 over the source files of the silver and utils packages."""
-    digest = hashlib.sha256()
-    for directory in _CODE_DIRS:
-        for path in sorted(directory.glob("*.py")):
-            digest.update(f"{directory.name}/{path.name}".encode())
-            digest.update(path.read_bytes())
-
-    return digest.hexdigest()
+    return hash_sources(_CODE_DIRS)
 
 
 def _fingerprint(table: SilverTable, config: SilverConfig, inputs: dict) -> str:

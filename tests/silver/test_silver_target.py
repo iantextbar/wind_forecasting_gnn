@@ -23,7 +23,11 @@ from scripts.silver.config import SilverConfig
 from scripts.silver.nodes import DETAIL
 from scripts.silver.schemas import INPUT_COLUMNS, TARGET_COLUMNS
 from scripts.silver.splits import split_of
-from scripts.silver.target import build_ons_node_halfhour, valid_wind_reading
+from scripts.silver.target import (
+    _share,
+    build_ons_node_halfhour,
+    valid_wind_reading,
+)
 from scripts.silver.time import HALF_HOUR, study_window
 
 REASON_COLUMNS = [f"limited_halfhours_{r}" for r in ("cnf", "ene", "rel")]
@@ -217,6 +221,17 @@ def test_faulty_wind_leaves_the_count_and_the_sum_but_not_the_plants(flat):
     assert frames[DETAIL].select(valid_wind_reading(P1_FAULTY).all()).item()
 
 
+def test_only_usable_readings_count_as_dropped_for_being_faulty(flat):
+    wind = [8.0] * HOURS
+    wind[0], wind[1] = None, 1082.0  # never usable, faulty month or not
+    frames = bronze_frames([Node("A", flat, [100.0] * HOURS, plant="P1", wind=wind)])
+    window = study_window(P1_FAULTY, HALF_HOUR)
+
+    built = build_ons_node_halfhour(window, None, FakeReader(frames), P1_FAULTY)
+
+    assert built.counts["wind_readings_dropped_as_faulty"] == 2 * (HOURS - 2)
+
+
 def test_faulty_months_are_local():
     december = (START - timedelta(days=1)).replace(day=1).date()
     config = replace(
@@ -319,6 +334,16 @@ def test_group_reason_shares_are_weighted_by_capacity_and_sum_to_the_total():
     assert column(frame, "limited_share")[4] == pytest.approx(250 / 400)
     assert frame.select(SHARE_COLUMNS).row(3) == (0.0, 0.0, 0.0)
     schemas.NodeHour.validate(frame)
+
+
+def test_a_share_a_rounding_step_from_one_is_exactly_one():
+    parts = [1 - 1e-15, 1 + 1e-15, 1 - 1e-6, 0.5, 0.0]
+
+    shares = pl.DataFrame({"part": parts, "whole": [1.0] * len(parts)}).select(
+        _share(pl.col("part"), pl.col("whole"))
+    )
+
+    assert shares.to_series().to_list() == [1.0, 1.0, 1 - 1e-6, 0.5, 0.0]
 
 
 def test_group_capacity_counts_the_members_that_published():

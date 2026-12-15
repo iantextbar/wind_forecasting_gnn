@@ -11,7 +11,6 @@ loaded. Static sources are small and read whole.
 
 from __future__ import annotations
 
-import argparse
 import json
 import logging
 from collections import Counter
@@ -24,8 +23,8 @@ import polars as pl
 
 from scripts.bronze.specs import SOURCES, SourceSpec
 from scripts.eda.bronze import BRONZE_META_FILE
-from scripts.utils.log import new_log_file, setup_logging
-from scripts.utils.paths import DATA_ROOT_ENV_VAR, DataPaths, resolve_log_root
+from scripts.utils.cli import build_parser, start_run
+from scripts.utils.paths import DataPaths
 
 logger = logging.getLogger(__name__)
 
@@ -622,21 +621,13 @@ def write_index(out_dir: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Profile bronze sources.")
+    parser = build_parser("Profile bronze sources.", LOG_STEP, force_flag=False)
     parser.add_argument(
         "--source", action="append", choices=sorted(SOURCES), help="repeatable"
     )
-    parser.add_argument(
-        "--data-root", help=f"data root (default: ${DATA_ROOT_ENV_VAR}, else src/data)"
-    )
-    parser.add_argument("--save-log", action="store_true")
     args = parser.parse_args(argv)
 
-    log_root = resolve_log_root()
-    log_file = new_log_file(log_root, LOG_STEP) if args.save_log else None
-    setup_logging(logging.INFO, log_file)
-
-    paths = DataPaths.resolve(args.data_root)
+    paths, _ = start_run(args)
     out_dir = paths.profiles / LAYER
     for name in args.source or sorted(SOURCES):
         profile = profile_source(
