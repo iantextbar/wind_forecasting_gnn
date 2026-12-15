@@ -5,7 +5,7 @@
 | Component | Branch | Status |
 |---|---|---|
 | M0 decisions | `model` | `Done` 2026-12-15 |
-| M1 foundation | `model-foundation` | `Not started` |
+| M1 foundation | `model-foundation` | `Done` 2026-12-15 (PR #13) |
 | M2 loader | `model-loader` | `Not started` |
 | M3 edge builders and decays | `model-edges` | `Not started` |
 | M4 training engine | `model-train` | `Not started` |
@@ -18,7 +18,15 @@
 | M10 proposed v0 | `model-proposed` | `Not started` |
 | M11 integration and acceptance | `model` | `Not started` |
 
-**Results:** none yet. Each merge adds its component's exit-criteria report here.
+**Results:** each merge adds its component's exit-criteria report here.
+
+- **M1 foundation** (2026-12-15, PR #13; `uv run pytest` on `model` after the merge: 558 passed). Every exit criterion of §E is met:
+  - *Install:* `uv sync --extra cpu` works. `pip install -e .` leaves a preinstalled torch alone: only the `cpu`/`cu128` extras require torch, and no core dependency does (`uv tree --invert --package torch`; read from the dependency tree, not yet run on Colab, so M6 confirms it there). `torch_geometric` runs `GATv2Conv` forward and backward without compiled extensions. The numpy side imports with torch blocked, and a fitted model's config composes with torch blocked (`tests/model/test_install.py`).
+  - *Synthetic gold:* passes `verify()`; the planted upwind→downwind lagged correlation is above the reverse (`test_synthetic.py`).
+  - *Ranges and origins, stats, calendar:* each criterion has its own test (`test_view_ranges.py`, `test_stats_calendar.py`).
+  - *Edges:* `check_edges` rejects a missing self-loop, `to_dense()` round-trips the hand-made 2 × 2 mask, and the flat order g·N + n matches `flatten_nodes` (`test_edges_base.py`). The module docstring of `edges/base.py` states §A.1 with the measured densities (a test checks it).
+  - *Config:* `compose(["model=…"])` validates; unknown keys and a missing model fail clearly (`test_conf.py`).
+  - *Code review* fixed three findings (33e7a9a). Later components must follow the rules they set: M6 builds `edges` and `decay` only for a model that takes them (`scripts.conf.takes`, the rule `validate` uses); an M9 baseline with a learned decay calls `dense_weights` in `forward`, not once in `__init__`, since the matrix now carries the decay's gradient; an M3 builder that reads the wind declares `reads_wind = True` in its class body.
 
 ## Context
 Gold is finished and merged into `main` (PR #12, [GOLD_PLAN.md](GOLD_PLAN.md), D-040). What remains of ROADMAP phase 5 is the loader, edge builders, training loop, masked evaluation, dev mode, run logging and skipping, and an end-to-end smoke test. Phases 6 (baselines) and 7 (proposed model) then need the model code.
