@@ -23,7 +23,11 @@ from scripts.silver.config import SilverConfig
 from scripts.silver.nodes import DETAIL
 from scripts.silver.schemas import INPUT_COLUMNS, TARGET_COLUMNS
 from scripts.silver.splits import split_of
-from scripts.silver.target import build_ons_node_halfhour, valid_wind_reading
+from scripts.silver.target import (
+    _share,
+    build_ons_node_halfhour,
+    valid_wind_reading,
+)
 from scripts.silver.time import HALF_HOUR, study_window
 
 REASON_COLUMNS = [f"limited_halfhours_{r}" for r in ("cnf", "ene", "rel")]
@@ -330,6 +334,16 @@ def test_group_reason_shares_are_weighted_by_capacity_and_sum_to_the_total():
     assert column(frame, "limited_share")[4] == pytest.approx(250 / 400)
     assert frame.select(SHARE_COLUMNS).row(3) == (0.0, 0.0, 0.0)
     schemas.NodeHour.validate(frame)
+
+
+def test_a_share_a_rounding_step_from_one_is_exactly_one():
+    parts = [1 - 1e-15, 1 + 1e-15, 1 - 1e-6, 0.5, 0.0]
+
+    shares = pl.DataFrame({"part": parts, "whole": [1.0] * len(parts)}).select(
+        _share(pl.col("part"), pl.col("whole"))
+    )
+
+    assert shares.to_series().to_list() == [1.0, 1.0, 1 - 1e-6, 0.5, 0.0]
 
 
 def test_group_capacity_counts_the_members_that_published():

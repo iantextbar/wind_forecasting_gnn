@@ -32,6 +32,7 @@ from scripts.silver.nodes import (
     node_of,
     target_rows,
 )
+from scripts.silver.schemas import SHARE_TOLERANCE
 from scripts.silver.time import (
     HALF_HOUR,
     HOUR,
@@ -593,7 +594,7 @@ def build_node_hour(
     def limited_share(halfhours: str) -> pl.Expr:
         """Share of the published capacity limited, from a count of half-hours."""
         limited = (capacity * pl.col(halfhours).fill_null(0)).filter(published).sum()
-        return _ratio(limited / 2, published_capacity)
+        return _share(limited / 2, published_capacity)
 
     aggregated = rows.group_by(GROUP, TIME).agg(
         pl.len().cast(pl.UInt32).alias("members_expected"),
@@ -603,7 +604,7 @@ def build_node_hour(
             pl.col("generation_mw").filter(valid).sum(), capacity.filter(valid).sum()
         ).alias("input_capacity_factor"),
         pl.when(published_capacity > 0).then(published_capacity).alias("capacity_mw"),
-        _ratio(capacity.filter(valid).sum(), published_capacity).alias("share_present"),
+        _share(capacity.filter(valid).sum(), published_capacity).alias("share_present"),
         limited_share("limited_halfhours").alias("limited_share"),
         *(
             limited_share(HALFHOURS_BY_REASON[reason]).alias(column)
@@ -646,3 +647,15 @@ def build_node_hour(
 def _ratio(numerator: pl.Expr, denominator: pl.Expr) -> pl.Expr:
     """``numerator / denominator``, null where the denominator is not positive."""
     return pl.when(denominator > 0).then(numerator / denominator)
+
+
+def _share(part: pl.Expr, whole: pl.Expr) -> pl.Expr:
+    """:func:`_ratio` of a part to its whole (unitless), exactly 1 when within
+    :data:`SHARE_TOLERANCE` of it.
+
+    The two sums add the same capacities in an order that varies between builds, so a
+    complete share can land a rounding step off 1, which ``share < 1`` would count as
+    partial (D-038, R5).
+    """
+    ratio = _ratio(part, whole)
+    return pl.when((ratio - 1).abs() <= SHARE_TOLERANCE).then(1.0).otherwise(ratio)
