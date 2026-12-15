@@ -217,6 +217,17 @@ def test_faulty_wind_leaves_the_count_and_the_sum_but_not_the_plants(flat):
     assert frames[DETAIL].select(valid_wind_reading(P1_FAULTY).all()).item()
 
 
+def test_only_usable_readings_count_as_dropped_for_being_faulty(flat):
+    wind = [8.0] * HOURS
+    wind[0], wind[1] = None, 1082.0  # never usable, faulty month or not
+    frames = bronze_frames([Node("A", flat, [100.0] * HOURS, plant="P1", wind=wind)])
+    window = study_window(P1_FAULTY, HALF_HOUR)
+
+    built = build_ons_node_halfhour(window, None, FakeReader(frames), P1_FAULTY)
+
+    assert built.counts["wind_readings_dropped_as_faulty"] == 2 * (HOURS - 2)
+
+
 def test_faulty_months_are_local():
     december = (START - timedelta(days=1)).replace(day=1).date()
     config = replace(

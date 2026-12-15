@@ -190,7 +190,7 @@ def build_ons_node_halfhour(
             valid_flag.sum().cast(pl.UInt32).alias("plants_valid_wind"),
             pl.col("val_ventoverificado").filter(wind_ok).sum().alias("wind_sum_ms"),
             wind_ok.sum().cast(pl.UInt32).alias("wind_readings"),
-            (flagged_valid & faulty).sum().alias("faulty_readings"),
+            (valid_wind_reading(config) & faulty).sum().alias("faulty_readings"),
         )
     )
 

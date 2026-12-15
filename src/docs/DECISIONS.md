@@ -108,6 +108,8 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **List:** the 56 train plant-months that `11_plant_wind_check` §4 flags at the four plants classed faulty: `MAEDS2` 28, `BAEJAB` 21, `PEEPF2` 5, `PISR03` 2.
   - **Why a list, not the monthly rule:** the rule's other flags fall mostly on sound plants and node-wide events.
   - **Not yet implemented:** needs a silver rebuild. It is drawn from train only; validation and test faults are not covered. A constant-reading check is still a proposal.
+- 2026-12-14: **implemented** (GOLD_PLAN G1, `SilverConfig.faulty_wind_spans`). Notebook `11` measures the impact on a copy of silver built without the list (`plant_wind.build_unfiltered_silver`).
+- 2026-12-14: **a within-train exception to the no-leakage rule, accepted.** The listed months were chosen from whole-month statistics, and the list also reaches inputs (through the zero-without-cause rule), so an input early in a listed month can depend on later hours of that month. It is a data-quality screen fitted within train: validation and test have no listed month. To state in the paper. Rejected: applying the list only to the training value and the target mask.
 - 2026-12-14: the faulty-wind list is **only the 56 flagged plant-months** (confirmed by the user; months in GOLD_PLAN.md, G1). Known limit: in `BAEJAB`'s fault (2022-07 → 2024-09) the rule skips 6 months where ERA5 also fits poorly, although the sensor's own R² stays at 0.11–0.32 there. Their wind stays valid. Rejected: filling the two long faults as continuous spans (65 plant-months).
 
 ### D-033 INMET time convention and invalid data
@@ -184,6 +186,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - MW divided by its 30-day mean: 0.217 / 0.196, unstable across seeds.
 - **Capacity drift:** capacity is more than 25% above its train mean in about 12% of active group-hours in validation and in test, so a per-node MW scaler goes stale there.
 - **Requires:** a capacity column in silver's `node_hour`, which has none.
+- 2026-12-14: `node_hour` has `capacity_mw` (GOLD_PLAN G1).
 - **Revisit if:** the target scale matters once the graph is in the model (not tested).
 - 2026-12-14: **the target scale is left open by the user**, to be compared once the first real model runs. Gold stores both CF and capacity in MW (D-040), so the choice is a loader setting.
 

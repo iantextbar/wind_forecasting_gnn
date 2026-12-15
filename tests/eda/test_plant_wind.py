@@ -338,6 +338,24 @@ def test_binned_r2_is_null_for_stuck_output():
     assert fit["r2_era5"] is None
 
 
+def test_unfiltered_silver_is_built_apart_from_the_pipeline(tmp_path, monkeypatch):
+    paths = DataPaths(tmp_path / "data")
+    paths.bronze.mkdir(parents=True)
+    built = []
+    monkeypatch.setattr(
+        pw, "build_all", lambda _, to, config, names: built.append((to, config, names))
+    )
+
+    unfiltered = pw.build_unfiltered_silver(paths, tmp_path / "unfiltered")
+    pw.build_unfiltered_silver(paths, tmp_path / "unfiltered")  # second run reuses
+
+    to, config, names = built[0]
+    assert to == unfiltered and unfiltered.silver != paths.silver
+    assert unfiltered.bronze.resolve() == paths.bronze.resolve()
+    assert config.faulty_wind_spans == ()
+    assert names == pw.UNFILTERED_TABLES
+
+
 @pytest.mark.parametrize("spans", [[], [["P1", "2022-01-01", "2022-01-01"]]])
 def test_impact_needs_silver_with_the_faulty_wind_still_in(tmp_path, spans):
     paths = DataPaths(tmp_path)
