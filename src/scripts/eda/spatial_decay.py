@@ -29,7 +29,7 @@ from scripts.eda.silver import era5_speed
 from scripts.eda.structure import lagged_correlations, peak_lag
 from scripts.silver.build import LayerReader
 from scripts.silver.nodes import GROUP
-from scripts.silver.time import HOUR, ONS_TIME_ZONE, TIME
+from scripts.silver.time import TIME, local_start
 from scripts.utils.geo import angle_difference_deg, bearing_deg, haversine_km
 from scripts.utils.paths import DataPaths
 
@@ -57,7 +57,7 @@ def hour_matrix(
 
 def local_calendar(times: pl.Series) -> tuple[np.ndarray, np.ndarray]:
     """Local month and hour of day (Brasília, interval start) of end-labelled times."""
-    start = (times - HOUR).dt.convert_time_zone(ONS_TIME_ZONE)
+    start = local_start(times)
     return start.dt.month().to_numpy(), start.dt.hour().to_numpy()
 
 

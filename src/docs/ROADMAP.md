@@ -10,11 +10,11 @@ Phases from data to paper. Each phase has a target window, a status and exit cri
 ## Current position
 *Updated 2026-12-14.*
 
-**Phase 4 (silver EDA) is done** on branch `silver_eda`: notebooks `08`–`15`, findings in phase 4 below. **Next: gold (phase 5) on a new branch.** The spec for gold, with its components, branches and exit criteria, is [GOLD_PLAN.md](GOLD_PLAN.md) (D-040).
+**Phases 3 and 4 are done, and so are the gold arrays** (first part of phase 5): [GOLD_PLAN.md](GOLD_PLAN.md) (D-040) is met on branch `gold`, with its results there. `gold` still has to reach `main`. **Next: the plan for the rest of phase 5** (loader, edge builders, training loop, evaluation).
 
-**Settled with the professor and the user (2026-12-11):** gold design (D-002, D-008), final runs refitted on train + validation (D-021), metrics by hour of day and season (D-022), capacity history as an input with ramp-up hours kept in scoring (D-032, D-039), a list of plant-months with faulty wind (D-032), and a test of terrain variables (D-018). **Added on 2026-12-14:** the gold layout and build (D-040) and the curtailment reason as an input (D-018). The target scale stays open (D-039). The silver change and rebuild (GOLD_PLAN.md, G1) is done; next is the rest of gold.
+**Settled with the professor and the user (2026-12-11):** gold design (D-002, D-008), final runs refitted on train + validation (D-021), metrics by hour of day and season (D-022), capacity history as an input with ramp-up hours kept in scoring (D-032, D-039), a list of plant-months with faulty wind (D-032), and a test of terrain variables (D-018). **Added on 2026-12-14:** the gold layout and build (D-040) and the curtailment reason as an input (D-018). The target scale stays open (D-039).
 
-**Schedule:** gold starts on 14 December, one day after its window ended; target 16 December. Phase 6 (baselines) starts after it, about three days late.
+**Schedule:** the gold arrays were finished on 14 December, against a target of 16 December. Phase 6 (baselines) was due to start on 14 December and waits for the loader and training loop.
 
 *Previous update (2026-12-08):*
 
@@ -157,7 +157,7 @@ Start drafting the related-work, data and method sections in December, alongside
   - dev mode (D-012)
   - run logging (D-011) and skippable runs (D-013)
   - a smoke test running end to end in dev mode
-- **Gold arrays: [GOLD_PLAN.md](GOLD_PLAN.md) is the spec (2026-12-14).** Where the notes below differ, it prevails.
+- **Gold arrays: done (2026-12-14), [GOLD_PLAN.md](GOLD_PLAN.md) is the spec.** Where the notes below differ, it prevails. This covers the shared gold layer; the other exit criteria are open.
 - **Design discussed with the user (2026-12-10/11), before any gold code.** Decided entries are in DECISIONS.md; the rest waits for the user.
   - **Decided:** drop samples whose targets cross a split boundary (D-020); train only on origins with at least one valid target in 1–12 h, evaluate every origin (D-008); early stopping on the training-target loss, design choices on the main score (D-022); metrics also by season (D-022); dev subset of ~20 groups from RN into CE over the last train year (D-012).
   - **Decided (2026-12-11, D-002): gold is fold-agnostic.** One hourly time axis over the whole study period with the split dates as metadata; nothing fitted stored in the arrays (scalers, climatologies and the regional fallback are computed by the loader from the run's training range, extending D-001); sample indexes built at run start from the masks and the run's ranges (D-008). So the refit on train + validation (D-021) needs no second gold.
@@ -171,7 +171,7 @@ Start drafting the related-work, data and method sections in December, alongside
   - **Inputs from `10`–`15`:** the curtailment reason as three past-only channels (`15`) is decided (D-018, 2026-12-14). Pending the user: local hour for the weather-as-features control and the wind-conditioned edges (`10`). No 850 hPa channel (`14`).
   - **Silver change before gold (decided 2026-12-11, done 2026-12-14):** the list of 56 plant-months with faulty wind (D-032) and a capacity column (MW) in `node_hour` (D-039). No ramp-up mask: capacity history is an input instead.
   - **Terrain variables (D-018):** a later test as static node features `[N, F]`, the same for every model in a comparison; gold does not wait for them.
-  - **Silver/utils cleanups still open** (from the 2026-12-11 code review; any edit there changes silver's code hash; split dates and the input/target column roles were done with G1): time-label helpers into `scripts.silver`; one ERA5 interpolation shared with the EDA; collector coordinates kept in `nodes`; the schema's capacity bound derived from config; one edge-geometry module for the edge builders (the EDA has four versions, two disagreeing on whose direction defines upwind).
+  - **Silver/utils cleanups still open** (from the 2026-12-11 code review; any edit there changes silver's code hash; split dates and the input/target column roles were done with G1; the local-time label helper and the edge-geometry module on 2026-12-15): other time-label helpers into `scripts.silver`; one ERA5 interpolation shared with the EDA; collector coordinates kept in `nodes`; the schema's capacity bound derived from config. The EDA keeps its own direction code, which in places takes upwind from the destination's wind; edge builders use `scripts.edges.geometry` (the source's, D-004).
 
 ### 6. Baselines
 - **Work:** the simple baselines first (D-024), then the further baselines (D-025). Decide which edges the GNN baselines get.

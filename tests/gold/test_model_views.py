@@ -9,9 +9,12 @@ made here, never in gold.
 from __future__ import annotations
 
 import numpy as np
+import polars as pl
 import pytest
 
+from scripts.edges.geometry import alignment, wind_from_direction
 from scripts.gold.store import GoldStore, GoldWriter
+from scripts.silver.time import TIME_DTYPE, local_start
 
 N = 3
 LOOKBACK, HORIZON = 4, 2
@@ -81,17 +84,18 @@ def prevailing_from(store: GoldStore) -> np.ndarray:
     return np.where(np.isnan(known), stand_in, known)
 
 
-def alignment(bearing: np.ndarray, towards: np.ndarray) -> np.ndarray:
-    """Cosine between each pair's bearing and where the source's wind blows to.
+def bearing_parts(store: GoldStore) -> tuple[np.ndarray, np.ndarray]:
+    bearing = np.radians(store.array("static/bearing_deg"))
 
-    ``towards`` is ``[..., N]`` degrees; returns ``[..., N_dst, N_src]``.
-    """
-    return np.cos(np.radians(bearing - towards[..., None, :]))
+    return np.sin(bearing), np.cos(bearing)
 
 
-def local_hour(time: np.ndarray) -> np.ndarray:
-    """Brasília hour of day; no daylight saving in the study period (D-030)."""
-    return ((time - np.timedelta64(3, "h")).astype("datetime64[h]").astype(int)) % 24
+def calendar_keys(time: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Brasília month and hour of day, at the start of each labelled hour."""
+    labels = pl.Series(time.astype("datetime64[us]")).cast(TIME_DTYPE)
+    start = local_start(labels)
+
+    return start.dt.month().to_numpy(), start.dt.hour().to_numpy()
 
 
 # A group that starts late has no value in some month-hours of the short series.
@@ -99,8 +103,7 @@ def local_hour(time: np.ndarray) -> np.ndarray:
 def test_persistence_climatology_and_ar(store):
     capacity_factor = store.array("inputs/capacity_factor")
     part = store.split("train")
-    hour = local_hour(store.time[part])
-    month = store.time[part].astype("datetime64[M]").astype(int) % 12
+    month, hour = calendar_keys(store.time[part])
 
     persistence = capacity_factor[origins(store)]
     climatology = {
@@ -137,24 +140,23 @@ def test_distance_graphs(store):
 
 
 def test_fixed_direction_edges(store):
-    towards = (prevailing_from(store) + 180) % 360
-    bearing = store.array("static/bearing_deg")
-    mask = alignment(bearing, towards) >= np.cos(np.radians(45))
+    from_deg = prevailing_from(store)
+    u, v = wind_from_direction(from_deg)
+    mask = alignment(u, v, *bearing_parts(store)) >= np.cos(np.radians(45))
     np.fill_diagonal(mask, True)  # self-loops, D-005
 
-    assert np.isfinite(towards).all()  # the null SIGEL direction got a stand-in
+    assert np.isfinite(from_deg).all()  # the null SIGEL direction got a stand-in
     assert mask.shape == (N, N)
-    # Group 1 lies due east of group 0, and its wind comes from the east.
+    # Group 1 lies due east of group 0: wind from the east blows from 1 to 0.
     assert store.nodes["longitude"][1] > store.nodes["longitude"][0]
-    assert alignment(bearing, np.full(N, 270.0))[0, 1] == pytest.approx(1, abs=1e-3)
+    east = wind_from_direction(np.full(N, 90.0))
+    assert alignment(*east, *bearing_parts(store))[0, 1] == pytest.approx(1, abs=1e-3)
 
 
 def test_hourly_era5_edges(store):
     u, v = wind(store)
     at = origins(store)
-    towards = np.degrees(np.arctan2(u[at], v[at])) % 360
-    bearing = store.array("static/bearing_deg")
-    cosine = alignment(bearing, towards)
+    cosine = alignment(u[at], v[at], *bearing_parts(store))
     distance = store.array("static/distance_km")
     along = distance * cosine
     across = distance * np.sqrt(np.clip(1 - cosine**2, 0, 1))
@@ -171,7 +173,7 @@ def test_weather_features_lagged_era5_and_local_hour(store):
     lag = 5
     lagged = np.full_like(u, np.nan)
     lagged[lag:] = u[:-lag]
-    hour = local_hour(store.time)
+    _, hour = calendar_keys(store.time)
     calendar = np.broadcast_to(
         np.stack([np.sin(2 * np.pi * hour / 24), np.cos(2 * np.pi * hour / 24)], -1)[
             :, None, :
@@ -188,7 +190,7 @@ def test_weather_features_lagged_era5_and_local_hour(store):
         N,
         len(FEATURES) + 5,
     )
-    assert hour[0] == 1  # the first label, 04:00 UTC, is 01:00 in Brasília
+    assert hour[0] == 0  # the first label, 04:00 UTC, closes 00:00–01:00 in Brasília
 
 
 def test_a_cell_array_lives_beside_the_others(store, tmp_path):

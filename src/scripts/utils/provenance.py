@@ -24,16 +24,17 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def hash_sources(directories: Iterable[Path]) -> str:
-    """SHA-256 over the Python files directly in ``directories``, names included.
+def hash_sources(sources: Iterable[Path]) -> str:
+    """SHA-256 over Python source files, names included.
 
-    Hashing the files, not asking git, also catches uncommitted edits and works
+    Each of ``sources`` is a file, or a folder standing for the files directly in
+    it. Hashing the files, not asking git, also catches uncommitted edits and works
     on Colab.
     """
     digest = hashlib.sha256()
-    for directory in directories:
-        for path in sorted(directory.glob("*.py")):
-            digest.update(f"{directory.name}/{path.name}".encode())
+    for source in sources:
+        for path in sorted(source.glob("*.py")) if source.is_dir() else [source]:
+            digest.update(f"{path.parent.name}/{path.name}".encode())
             digest.update(path.read_bytes())
 
     return digest.hexdigest()

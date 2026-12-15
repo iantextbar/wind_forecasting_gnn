@@ -7,18 +7,6 @@ from scripts.utils.log import new_log_file, setup_logging
 from scripts.utils.paths import LOG_ROOT_ENV_VAR, resolve_log_root
 
 
-@pytest.fixture
-def restore_logging():
-    """setup_logging changes the global root logger; undo it after each test."""
-    root = logging.getLogger()
-    saved_handlers, saved_level = root.handlers[:], root.level
-    yield
-    for handler in root.handlers:
-        handler.close()
-    root.handlers[:] = saved_handlers
-    root.setLevel(saved_level)
-
-
 def test_log_file_is_grouped_by_step_and_named_by_utc_time(tmp_path):
     now = datetime(2026, 11, 24, 17, 25, 0, tzinfo=UTC)
     path = new_log_file(tmp_path, "model/DCRNN", now)

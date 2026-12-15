@@ -115,6 +115,10 @@ def write_silver(paths: DataPaths, reader: FakeReader) -> None:
         "fingerprint": "bronze-1",
         "raw_modified_utc": ["2026-11-20T00:00:00+00:00"] * 2,
     }
+    source = paths.bronze / "src"
+    source.mkdir(parents=True, exist_ok=True)
+    (source / "_bronze_meta.json").write_text(json.dumps(bronze_input))
+
     for name in ("nodes", "node_hour", "node_weather_hour"):
         directory = paths.silver / name
         directory.mkdir(parents=True, exist_ok=True)

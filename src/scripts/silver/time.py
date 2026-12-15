@@ -54,6 +54,20 @@ def ons_interval_end(col: str, step: timedelta) -> pl.Expr:
     return utc + step
 
 
+def local_start[T: (pl.Expr, pl.Series)](time: T, step: timedelta = HOUR) -> T:
+    """Brasília time at the **start** of the interval each silver label closes.
+
+    Calendar keys (hour of day, day, month, season) come from this, everywhere: an
+    hour counts as the hour it begins in, so the label 04:00 UTC, which covers
+    00:00–01:00 local, is hour 0.
+
+    Args:
+        time: end-labelled UTC times (``TIME_DTYPE``), a series or an expression.
+        step: length of the interval.
+    """
+    return (time - step).dt.convert_time_zone(ONS_TIME_ZONE)
+
+
 def local_to_utc(moment: datetime) -> datetime:
     """A naive ONS local time as an aware UTC datetime."""
     return moment.replace(tzinfo=ZoneInfo(ONS_TIME_ZONE)).astimezone(UTC)
