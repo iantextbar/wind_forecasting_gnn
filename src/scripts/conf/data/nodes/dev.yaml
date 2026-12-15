@@ -1,0 +1,36 @@
+# Dev subset (D-012): about 20 groups from Rio Grande do Norte into Ceará, so it
+# holds upwind–downwind pairs 100–300 km apart. For smoke tests and debugging
+# only; no design choice is made on it. Use with run=dev (fit on the last train
+# year). The rule is applied, and this list checked against it, by
+# tests/loader/test_real_gold.py::dev_nodes on the real gold.
+#
+# Output on gold 9d41d2c7… (dev fit range 2023-11-02 → 2024-11-01, gold hours
+# [18288, 27048)): 20 groups, 13 RN and 7 CE, training-target coverage 0.93–0.99;
+# 44 of the 190 pairs are 100–300 km apart, 13 of them RN → CE.
+rule: >-
+  RN and CE groups whose training target is present in at least 90% of the dev
+  fit hours (the last 8,760 train hours), taken by descending coverage (ties by
+  id) when at least 15 km from every group already taken, up to 20. The spacing
+  keeps one group per farm cluster, so the list spreads along the RN → CE wind
+  path instead of filling one cluster.
+ids:
+  - CEUFM
+  - CJU_CEARD
+  - CJU_CEAUD
+  - CJU_CECBS
+  - CJU_CECHE
+  - CJU_CEPPG
+  - CJU_CESRO
+  - CJU_RNABR
+  - CJU_RNANE
+  - CJU_RNCNB
+  - CJU_RNGAM
+  - CJU_RNJER
+  - CJU_RNMSC
+  - CJU_RNMVT
+  - CJU_RNODA
+  - CJU_RNRDV
+  - CJU_RNRIA
+  - CJU_RNRVE
+  - CJU_RNSTC
+  - CJU_RNTSN

@@ -19,7 +19,9 @@ inputs:
   - inputs/limited_share_ene
   - inputs/limited_share_rel
   - inputs/capacity_mw
-# Capacity factor z-scored per node on the fit range (D-039).
+# Capacity factor z-scored per node on the fit range (D-039), or mw_node_z: MW
+# (CF × the capacity known at the origin) z-scored per node. Classes in
+# scripts.loader.transforms; D-039 leaves the choice open.
 target_scale: cf_node_z
 # ERA5 lag (hours) for the sensitivity runs (D-023); 0: ERA5 at t known at t.
 era5_lag_hours: 0
