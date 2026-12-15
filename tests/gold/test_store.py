@@ -44,14 +44,14 @@ AXES = {
 }
 
 
-def write(root, data=None, provenance=None, nodes=NODES) -> str:
+def write(root, data=None, provenance=None, nodes=NODES, splits=SPLITS) -> str:
     writer = GoldWriter(root)
     writer.add_axis("time", TIME)
     writer.add_axis("node", nodes)
     for key, array in (data or arrays()).items():
         writer.add_array(key, array, axes=AXES[key], unit="-", description=key)
 
-    return writer.finish(splits=SPLITS, provenance=provenance)
+    return writer.finish(splits=splits, provenance=provenance)
 
 
 @pytest.mark.parametrize("mmap", [True, False])
@@ -84,9 +84,38 @@ def test_content_hash_follows_the_data_only(tmp_path):
     other_nodes = write(
         tmp_path / "d", nodes=NODES.with_columns(stable_group=pl.lit("z"))
     )
+    moved_boundary = SPLITS | {"train": slice(0, 2), "validation": slice(2, 5)}
+    other_splits = write(tmp_path / "e", splits=moved_boundary)
 
     assert first == same
-    assert len({first, other_value, other_nodes}) == 3
+    assert len({first, other_value, other_nodes, other_splits}) == 4
+
+
+def test_numpy_split_bounds_are_stored_as_integers(tmp_path):
+    bounds = np.array([0, 3, 5, T])
+    splits = {
+        name: slice(bounds[k], bounds[k + 1])
+        for k, name in enumerate(("train", "validation", "test"))
+    }
+    write(tmp_path / "gold", splits=splits)
+
+    assert GoldStore.open(tmp_path / "gold").split("test") == slice(5, T)
+
+
+@pytest.mark.parametrize(
+    ("splits", "message"),
+    [
+        (SPLITS | {"validation": slice(2, 5)}, "overlap"),
+        ({"validation": slice(3, 5), "train": slice(0, 3)}, "time order"),
+        (SPLITS | {"test": slice(5, T + 1)}, "outside"),
+        (SPLITS | {"test": slice(5, None)}, "integer bounds"),
+        (SPLITS | {"train": slice(None, 3)}, "integer bounds"),
+        (SPLITS | {"train": slice(0, 3, 1)}, "integer bounds"),
+    ],
+)
+def test_writer_refuses_bad_splits(tmp_path, splits, message):
+    with pytest.raises(GoldFormatError, match=message):
+        write(tmp_path / "gold", splits=splits)
 
 
 def test_verify_passes_on_a_copy_and_catches_damage(tmp_path):

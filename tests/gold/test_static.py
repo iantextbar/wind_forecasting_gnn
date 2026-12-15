@@ -59,6 +59,25 @@ def test_node_table_refuses_a_group_without_position():
         node_table(NodesReader(silver_nodes(rows)))
 
 
+def test_node_table_refuses_groups_sharing_a_position():
+    # Two groups placed on one ONS collector (the fallback position).
+    rows = [*ROWS, ("twin", -5.0, -37.0, True)]
+
+    with pytest.raises(ValueError, match="sharing a position.*twin"):
+        node_table(NodesReader(silver_nodes(rows)))
+
+
+def test_bearing_is_nan_wherever_positions_coincide():
+    # geometry alone, bypassing node_table's refusal.
+    nodes = pl.DataFrame({"latitude": [-5.0, -5.0, -9.0], "longitude": [-36.0] * 3})
+    arrays = geometry(nodes)
+    same = np.array([[1, 1, 0], [1, 1, 0], [0, 0, 1]], dtype=bool)
+
+    np.testing.assert_array_equal(np.isnan(arrays["bearing_deg"]), same)
+    np.testing.assert_array_equal(arrays["distance_km"][same], 0)
+    assert (arrays["distance_km"][~same] > 0).all()
+
+
 def test_bearing_points_from_source_to_destination():
     nodes = node_table(NodesReader(silver_nodes(ROWS)))
     east, south, west = range(3)

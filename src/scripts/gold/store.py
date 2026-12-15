@@ -18,6 +18,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from numbers import Integral
 from pathlib import Path
 from typing import Any
 
@@ -143,22 +144,20 @@ class GoldWriter:
     ) -> str:
         """Write the metadata and return the content hash.
 
-        ``splits`` are half-open index ranges of the time axis. ``provenance``
-        (build fingerprint, git commit, download times) is stored as given and is
-        not part of the content hash.
+        ``splits`` are half-open index ranges of the time axis, given in time order
+        (train before validation before test, D-020). ``provenance`` (build
+        fingerprint, git commit, download times) is stored as given and is not
+        part of the content hash.
         """
         if TIME_AXIS not in self._axes:
             raise GoldFormatError("gold needs a time axis")
-        length = self._axes[TIME_AXIS]["length"]
-        for name, part in splits.items():
-            if part.step is not None or not 0 <= part.start <= part.stop <= length:
-                raise GoldFormatError(f"split {name!r} = {part} outside 0..{length}")
+        ranges = _check_splits(splits, self._axes[TIME_AXIS]["length"])
 
-        content_hash = self._content_hash()
+        content_hash = self._content_hash(ranges)
         metadata = {
             "format_version": FORMAT_VERSION,
             "content_hash": content_hash,
-            "splits": {n: [s.start, s.stop] for n, s in splits.items()},
+            "splits": ranges,
             "axes": self._axes,
             "arrays": self._arrays,
             "provenance": dict(provenance or {}),
@@ -168,10 +167,13 @@ class GoldWriter:
 
         return content_hash
 
-    def _content_hash(self) -> str:
-        """Changes only when the data does: labels and arrays, not provenance."""
+    def _content_hash(self, splits: Mapping[str, list[int]]) -> str:
+        """Changes only when the data does: labels, arrays and the split ranges
+        (they decide which hours a run trains and is scored on), not provenance.
+        """
         payload = {
             "axes": self._labels,
+            "splits": splits,
             "arrays": {
                 key: [entry["axes"], entry["sha256"]]
                 for key, entry in self._arrays.items()
@@ -299,6 +301,31 @@ def _check_layout(key: str, array: np.ndarray, entry: dict) -> None:
             f"{key}: file holds {found}, metadata says "
             f"{(entry['shape'], entry['dtype'])}"
         )
+
+
+def _check_splits(splits: Mapping[str, slice], length: int) -> dict[str, list[int]]:
+    """``[start, stop]`` per split, after checking they are integer ranges inside
+    ``0..length`` that follow one another in the given order without overlap: a
+    shared hour would let training data reach model selection or the test score.
+    """
+    ranges: dict[str, list[int]] = {}
+    previous_stop, previous = 0, None
+    for name, part in splits.items():
+        bounds = (part.start, part.stop)
+        if part.step is not None or not all(isinstance(b, Integral) for b in bounds):
+            raise GoldFormatError(f"split {name!r} = {part} needs integer bounds")
+        start, stop = (int(b) for b in bounds)  # numpy integers are not JSON
+        if not 0 <= start <= stop <= length:
+            raise GoldFormatError(f"split {name!r} = {part} outside 0..{length}")
+        if start < previous_stop:
+            raise GoldFormatError(
+                f"split {name!r} = {part} starts before {previous!r} ends "
+                f"({previous_stop}): splits overlap or are out of time order"
+            )
+        ranges[name] = [start, stop]
+        previous_stop, previous = stop, name
+
+    return ranges
 
 
 def _check_time(labels: Axis) -> None:
