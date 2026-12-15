@@ -1,0 +1,20 @@
+# Root config (MODEL_PLAN §B). Compose it with scripts.conf.compose (Hydra's
+# Compose API), never @hydra.main (CLAUDE.md). Every key is typed by
+# scripts.conf.schema.Config; unknown keys fail.
+defaults:
+  - schema
+  - data: gold
+  # No default model: a run must name one (model=<name>).
+  - model: ???
+  - edges: none
+  - edges/decay: none
+  - trainer: default
+  - run: dev
+  - tracking: log
+  - eval: default
+  - _self_
+  # Presets (# @package _global_) go last, so they override the groups above.
+  - experiment: null
+
+# Groups runs in the run folder (<run_root>/<name>/<run_key>) and in W&B.
+name: default

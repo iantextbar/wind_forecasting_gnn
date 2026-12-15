@@ -10,7 +10,22 @@ dependencies = [
     "numpy>=2.5.5",
     "pandera[polars]>=0.36.0",
     "polars>=2.1.0",
+    # Model stage (D-041). torch_geometric is pure Python here: no pyg-lib or
+    # torch-scatter, so it installs anywhere torch does. None of these pins torch.
+    "einops>=0.8.2",
+    "hydra-core>=1.3.8",
+    "omegaconf>=2.3.1",
+    "torch-geometric>=2.8.1",
+    "wandb>=0.31.3",
 ]
+
+[project.optional-dependencies]
+# Torch is not a core dependency: Colab keeps its preinstalled build
+# (`pip install -e .`). Locally `uv sync --extra cpu`; IME server `--extra cu128`.
+# One version on both, so local tests exercise the server's torch; 2.11 is the
+# newest cu128 build (checked 2026-12-15).
+cpu = ["torch==2.11.*"]
+cu128 = ["torch==2.11.*"]
 
 [dependency-groups]
 dev = [
@@ -29,6 +44,24 @@ eda = [
 [tool.uv]
 # Local installs get the notebook tooling too; `pip install` (Colab) ignores groups.
 default-groups = ["dev", "eda"]
+# One torch build per environment.
+conflicts = [[{ extra = "cpu" }, { extra = "cu128" }]]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu128", extra = "cu128" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
 
 [build-system]
 requires = ["hatchling"]
@@ -41,7 +74,10 @@ packages = ["src/scripts"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # Gold tests run synthetic bronze through silver, with the silver tests' inputs.
-pythonpath = ["tests/silver"]
+# `tests` makes the model-stage fixtures importable as the plugin `model.conftest`,
+# so every model test folder (tests/loader, tests/edges, ...) shares them.
+pythonpath = ["tests/silver", "tests"]
+addopts = ["-p", "model.conftest"]
 
 [tool.ruff]
 line-length = 88

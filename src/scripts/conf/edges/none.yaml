@@ -1,0 +1,3 @@
+# Ladder step 1: self-loops only, no graph (D-037).
+_target_: scripts.edges.base.NoEdges
+per_hour: false
