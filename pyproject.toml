@@ -40,6 +40,8 @@ packages = ["src/scripts"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Gold tests run synthetic bronze through silver, with the silver tests' inputs.
+pythonpath = ["tests/silver"]
 
 [tool.ruff]
 line-length = 88

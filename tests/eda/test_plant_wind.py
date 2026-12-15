@@ -367,5 +367,7 @@ def test_impact_needs_silver_with_the_faulty_wind_still_in(tmp_path, spans):
     if spans:
         with pytest.raises(ValueError, match="faulty_wind_spans"):
             pw.require_unfiltered_wind(paths)
+        with pytest.raises(ValueError, match="faulty_wind_spans"):
+            pw.train_target_totals(paths, datetime(2024, 11, 1))
     else:
         pw.require_unfiltered_wind(paths)
