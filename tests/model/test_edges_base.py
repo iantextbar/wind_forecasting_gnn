@@ -12,6 +12,7 @@ import scripts.edges.base as edges_base
 from scripts.edges.base import (
     FARM,
     GEOMETRY_FEATURES,
+    EdgeBuilder,
     EdgeDecay,
     Edges,
     NoDecay,
@@ -191,12 +192,40 @@ def test_dense_weights_of_the_none_graph_is_the_identity(context):
     assert torch.equal(weights, torch.eye(context.nodes))
 
 
-def test_dense_weights_refuses_an_hourly_builder(context):
-    builder = NoEdges(context)
-    builder.reads_wind = True
+def test_dense_weights_refuses_a_builder_declaring_it_reads_wind(context):
+    # Declared in the class body, as a real wind builder does: an instance
+    # attribute set in EdgeBuilder.__init__ must not hide it.
+    class Hourly(NoEdges):
+        reads_wind = True
 
     with pytest.raises(ValueError, match="reads the hourly wind"):
-        dense_weights(builder, None, context)
+        dense_weights(Hourly(context), None, context)
+
+
+def test_dense_weights_pass_the_gradient_to_a_learned_decay(context):
+    class Full(EdgeBuilder):
+        def forward(self, batch):
+            n = self.context.nodes
+            return {FARM: edges_from_mask(torch.ones(1, 1, n, n, dtype=torch.bool))}
+
+    class Learned(EdgeDecay):
+        def __init__(self):
+            super().__init__()
+            self.logit = torch.nn.Parameter(torch.tensor(0.0))
+
+        def weigh(self, edges):
+            return torch.sigmoid(self.logit).expand(edges.index.shape[1])
+
+    decay = Learned()
+
+    weights = dense_weights(Full(context), decay, context)
+    weights.sum().backward()
+
+    eye = torch.eye(context.nodes, dtype=torch.bool)
+    assert (weights[eye] == 1).all() and torch.allclose(
+        weights[~eye], torch.tensor(0.5)
+    )
+    assert decay.logit.grad is not None and decay.logit.grad != 0
 
 
 def test_static_context_matches_gold(context, synthetic_view):

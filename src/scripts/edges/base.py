@@ -181,20 +181,25 @@ def check_edges(edges: Edges) -> None:
 class EdgeBuilder(nn.Module, ABC):
     """Decides which edges exist for a batch (config group ``edges``).
 
-    Built as ``(context, **params)``. Subclasses set ``reads_wind`` when their
-    edges or features depend on ``batch.wind``; a fixed-graph consumer refuses
-    those (:func:`dense_weights`).
+    Built as ``(context, **params)``. A subclass whose edges or features depend
+    on ``batch.wind`` declares ``reads_wind = True`` in its class body; a
+    fixed-graph consumer refuses it (:func:`dense_weights`).
+
+    Attributes:
+        reads_wind: the edges or their features read ``batch.wind``. A class
+            attribute, so that a subclass's declaration is never hidden.
 
     Args:
         context: static geometry of the run's nodes.
         per_hour: one graph per input hour (T' = L) instead of one at the origin.
     """
 
+    reads_wind: ClassVar[bool] = False
+
     def __init__(self, context: StaticContext, *, per_hour: bool = False) -> None:
         super().__init__()
         self.context = context
         self.per_hour = per_hour
-        self.reads_wind = False
 
     def steps(self, batch: Batch) -> int:
         """T' for ``batch``: L per hour, else 1."""
@@ -283,6 +288,10 @@ def dense_weights(
 
     The builder must not read the wind: its graph then differs per hour, and a
     baseline takes one matrix for every sample and hour (§A.1).
+
+    The weights carry the decay's gradient, so a learned decay trains through
+    the matrix. A model with a learned decay calls this in ``forward``: a matrix
+    computed once in ``__init__`` would hold one autograd graph for every step.
     """
     if builder.reads_wind:
         raise ValueError(
@@ -290,12 +299,14 @@ def dense_weights(
             "consumer needs a builder whose graph does not change with time"
         )
 
+    # The fixed edges carry no gradient; the decay's weights must, or a learned
+    # decay would keep its initial parameters with no warning.
     with torch.no_grad():
         edges = builder(_probe_batch(context))[FARM]
-        if decay is None:
-            weights = torch.ones(edges.index.shape[1], device=edges.index.device)
-        else:
-            weights = decay(edges)
+    if decay is None:
+        weights = torch.ones(edges.index.shape[1], device=edges.index.device)
+    else:
+        weights = decay(edges)
 
     first = edges.index[0] < context.nodes  # graph 0; all are equal
     src, dst = edges.index[0][first], edges.index[1][first]

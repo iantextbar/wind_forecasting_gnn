@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 import polars as pl
@@ -34,6 +35,32 @@ def test_numpy_side_imports_without_torch():
     code = (
         "import sys, importlib; sys.modules['torch'] = None\n"
         f"for name in {TORCH_FREE!r}: importlib.import_module(name)\n"
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=False
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_a_fitted_model_config_composes_without_torch():
+    # The default edges and decay are torch modules; a fitted model takes
+    # neither, so composing its config must not import them.
+    code = textwrap.dedent(
+        """
+        import sys; sys.modules["torch"] = None
+        from hydra.core.config_store import ConfigStore
+        from scripts.conf import compose
+
+        class Fitted:
+            def __init__(self, *, order=1):
+                self.order = order
+
+        node = {"_target_": "__main__.Fitted"}
+        ConfigStore.instance().store(group="model", name="fitted", node=node)
+        compose(["model=fitted"])
+        """
     )
 
     result = subprocess.run(

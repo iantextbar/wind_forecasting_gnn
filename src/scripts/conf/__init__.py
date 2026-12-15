@@ -53,7 +53,8 @@ def compose(overrides: Sequence[str] = ()) -> DictConfig:
 def validate(cfg: DictConfig) -> None:
     """Raise :class:`ConfigError` unless every value is set and every object node
     matches its target: an importable ``_target_``, only keys that are parameters
-    of it, and every required parameter given or injected by the run."""
+    of it, and every required parameter given or injected by the run. ``edges``
+    and ``decay`` are checked only for a model that :func:`takes` them."""
     if missing := sorted(OmegaConf.missing_keys(cfg)):
         raise ConfigError(f"config values not set: {missing}")
     # `+key=value` opens the config while composing; merging its plain values
@@ -65,12 +66,29 @@ def validate(cfg: DictConfig) -> None:
     if cfg.run.mode not in MODES:
         raise ConfigError(f"run.mode {cfg.run.mode!r}; expected one of {MODES}")
 
+    model = check_target(cfg.model, "model", INJECTED["model"])
     for group, injected in INJECTED.items():
+        # The run builds the edge builder and the decay only to pass them to the
+        # model. A fitted baseline takes neither, so their targets (torch modules)
+        # are not imported, and its config composes where torch is absent.
+        if group == "model" or (group in INJECTED["model"] and not takes(model, group)):
+            continue
         check_target(cfg[group], group, injected)
 
 
-def check_target(node: DictConfig, group: str, injected: frozenset[str]) -> None:
-    """Check one ``_target_`` node against the signature of what it builds."""
+def takes(parameters: Mapping[str, inspect.Parameter], name: str) -> bool:
+    """Whether a target with ``parameters`` can be passed ``name``: the rule
+    for whether the run builds the ``edges`` and ``decay`` groups for a model."""
+    return name in parameters or any(
+        p.kind is p.VAR_KEYWORD for p in parameters.values()
+    )
+
+
+def check_target(
+    node: DictConfig, group: str, injected: frozenset[str]
+) -> Mapping[str, inspect.Parameter]:
+    """Check one ``_target_`` node against the signature of what it builds, and
+    return that signature's parameters."""
     if not isinstance(node, DictConfig) or "_target_" not in node:
         raise ConfigError(f"{group}: needs a _target_ (the class or function to build)")
     try:
@@ -97,6 +115,8 @@ def check_target(node: DictConfig, group: str, injected: frozenset[str]) -> None
     }
     if absent := sorted(required - keys - injected):
         raise ConfigError(f"{group}: {node._target_} needs {absent}")
+
+    return parameters
 
 
 def _parameters(target: object) -> Mapping[str, inspect.Parameter]:

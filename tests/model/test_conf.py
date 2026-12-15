@@ -23,7 +23,15 @@ class ToyModel(NeuralForecaster):
         raise NotImplementedError
 
 
+class FittedToy:
+    """A fitted baseline: no edge builder, no decay."""
+
+    def __init__(self, *, order=1):
+        self.order = order
+
+
 TOY = f"{__name__}.ToyModel"
+FITTED = f"{__name__}.FittedToy"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -39,6 +47,7 @@ def toy_models():
         node={"_target_": TOY, "hidden": 8, "context": 1},
     )
     store.store(group="model", name="ghost", node={"_target_": "scripts.nope.Model"})
+    store.store(group="model", name="fitted_toy", node={"_target_": FITTED})
 
 
 def test_compose_validates_a_model():
@@ -105,3 +114,11 @@ def test_bad_run_mode_fails():
 def test_every_shipped_group_option_composes():
     for option in ("run=dev", "run=tune", "run=final", "tracking=log", "edges=none"):
         compose(["model=toy", option])
+
+
+def test_edges_and_decay_are_checked_only_for_a_model_that_takes_them():
+    ghosts = ["edges._target_=scripts.nope.Edges", "decay._target_=scripts.nope.Decay"]
+
+    compose(["model=fitted_toy", *ghosts])
+    with pytest.raises(ConfigError, match="edges: cannot import"):
+        compose(["model=toy", *ghosts])
