@@ -101,7 +101,7 @@ def fit_stats(view: GoldView, fit: slice, cfg: StatsConfig) -> FitStats:
     regions = view.nodes[REGION].to_numpy()
 
     channels = {
-        key: _channel_stats(view.array(key)[fit], regions, cfg)
+        key: channel_stats(view.array(key)[fit], regions, cfg)
         for key in dict.fromkeys((*cfg.scaled, cfg.target))
     }
     target = view.array(cfg.target)[fit]
@@ -133,10 +133,23 @@ def fit_stats(view: GoldView, fit: slice, cfg: StatsConfig) -> FitStats:
     return stats
 
 
-def _channel_stats(
+def channel_stats(
     values: np.ndarray, regions: np.ndarray, cfg: StatsConfig
 ) -> ChannelStats:
-    """Per-node mean and std of ``values`` ``[T_fit, N]``, regional where short."""
+    """Per-node mean and std of one hourly series over a fit range.
+
+    A node with fewer than ``cfg.min_history_hours`` finite hours takes the pooled
+    statistics of its region's nodes with enough history (of every such node if
+    its region has none); the std is floored at ``cfg.std_floor``.
+
+    Args:
+        values: ``[T_fit, N]``, already sliced to the fit range, in the series'
+            unit; NaN where there is no value.
+        regions: ``[N]`` region of each node.
+
+    Returns:
+        :class:`ChannelStats` with ``[N]`` float32 mean and std, in that unit.
+    """
     values = values.astype(np.float64)
     finite = np.isfinite(values)
     count = finite.sum(axis=0)
