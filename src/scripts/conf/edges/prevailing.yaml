@@ -1,0 +1,9 @@
+# Fixed prevailing-direction graph, ladder step 4 (D-004).
+_target_: scripts.edges.builders.PrevailingDirection
+# D-004 (2026-12-05): j within 45° of where i's prevailing wind blows to.
+max_angle_deg: 45.0
+per_hour: false
+# Flip every edge: the control showing the direction matters (D-037).
+reverse: false
+# Hourly wind features on the edges (D-035); off for ladder steps 1–4.
+wind_features: false

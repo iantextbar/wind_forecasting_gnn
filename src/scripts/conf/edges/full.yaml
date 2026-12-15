@@ -1,0 +1,8 @@
+# Every ordered pair (MODEL_PLAN §A.2): the fully connected ablation of ladder
+# steps 3 and 6. Affordable at the origin only (§A.1: ~739k edges per batch of 32).
+_target_: scripts.edges.builders.FullGraph
+per_hour: false
+# No effect on this graph; kept so every builder takes the same options.
+reverse: false
+# Hourly wind features on the edges (D-035); off for ladder steps 1–4.
+wind_features: false

@@ -1,0 +1,11 @@
+# Each destination's k nearest sources, ladder steps 2 and 3 (D-037).
+_target_: scripts.edges.builders.DistanceTopK
+# matched_k on real train (python -m scripts.edges.builders.measure, gold
+# 9d41d2c7ea30, 2026-12-15): hourly_hard's mean in-degree is 21.63 over 1,127
+# train hours, so both graphs give each node ~22 neighbours (D-025).
+k: 22
+per_hour: false
+# Each source's k nearest destinations instead.
+reverse: false
+# Hourly wind features on the edges (D-035); off for ladder steps 1–4.
+wind_features: false
