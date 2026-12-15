@@ -9,6 +9,7 @@ fits anything.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
@@ -26,19 +27,27 @@ if TYPE_CHECKING:
 WIND_KEYS = ("weather/u100", "weather/v100")
 # D-026's local-hour channels: the cyclic hour, as in loader.calendar.
 LOCAL_HOUR_NAMES = ("local_hour_sin", "local_hour_cos")
+# Capacity history (D-039): the capacity against its own moving average, and how
+# long the node has had a history for that average to rest on.
+CAPACITY_EMA_PREFIX = "capacity_vs_ema_"
+HISTORY_LENGTH_NAME = "capacity_history_length"
+# After this many half-lives of the longest average, the capacity it started
+# from weighs under 1/16 of it: the average no longer depends on where it began.
+SETTLED_HALF_LIVES = 4
 
 
 def scale_input(values: np.ndarray, stats: ChannelStats | None) -> np.ndarray:
     """``[T, N]`` gold values → model inputs, float32, finite.
 
-    Z-scored per node with ``stats`` when given (``StatsConfig.scaled``), else
-    kept as they are (shares, already in [0, 1]). NaN becomes 0 only after
+    Scaled per node with ``stats`` when given (``ChannelStats.normalize``: a
+    z-score, or ``x / mean − 1`` for ``StatsConfig.relative``), else kept as they
+    are (shares, already in [0, 1]). NaN becomes 0 only after
     scaling, so a missing value reads as the node's mean, not as a calm (D-040);
     ``share_present`` is 0 at those hours, which tells the model.
     """
     values = values.astype(np.float32)
     if stats is not None:
-        values = (values - stats.mean) / stats.std
+        values = stats.normalize(values)
 
     return np.nan_to_num(values, nan=0.0, posinf=0.0, neginf=0.0)
 
@@ -81,6 +90,72 @@ def capacity_known(capacity: np.ndarray, fallback: np.ndarray) -> np.ndarray:
     carried = np.take_along_axis(capacity, np.maximum(latest, 0), axis=0)
 
     return np.where(latest >= 0, carried, fallback[None, :]).astype(np.float32)
+
+
+def capacity_history_names(half_lives_hours: Sequence[int]) -> tuple[str, ...]:
+    """Names of the :func:`capacity_history` channels; none for no half-lives."""
+    if not half_lives_hours:
+        return ()
+
+    return (
+        *(f"{CAPACITY_EMA_PREFIX}{h}h" for h in half_lives_hours),
+        HISTORY_LENGTH_NAME,
+    )
+
+
+def capacity_history(
+    capacity: np.ndarray, half_lives_hours: Sequence[int]
+) -> np.ndarray:
+    """``[T, N, K + 1]`` float32 capacity history from ``[T, N]`` capacity (MW,
+    NaN where a node publishes none): K ``capacity / EMA − 1``, then the history
+    length (``capacity_history_names``).
+
+    A step of new capacity registers months before every turbine runs (D-032), so
+    the sag in the capacity factor tracks the share added recently, not the
+    capacity itself. ``capacity / EMA − 1`` is that share: 0 for a steady node,
+    large right after a step, back towards 0 as the average catches up. Two
+    half-lives let a model tell a fresh step from an older one. The history
+    length (0 → 1 over ``SETTLED_HALF_LIVES`` half-lives of the longest average)
+    says how far to trust it.
+
+    Computed once over gold's whole axis, from each node's first published
+    capacity on, and causal: row t uses rows ≤ t only (the latest capacity is
+    carried forward, never back, as in :func:`capacity_known`), so no origin loses
+    hours to a window. Before its first capacity a node reads 0 ("no change
+    known") with a history length of 0, so a late node keeps every origin.
+    """
+    if not half_lives_hours:
+        return np.empty((*capacity.shape, 0), np.float32)
+    if min(half_lives_hours) < 1:
+        raise ValueError(f"half-lives {list(half_lives_hours)} must be ≥ 1 hour")
+
+    hours, nodes = capacity.shape
+    index = np.arange(hours)[:, None]
+    latest = np.maximum.accumulate(np.where(np.isfinite(capacity), index, -1), axis=0)
+    started = latest >= 0
+    carried = np.take_along_axis(capacity, np.maximum(latest, 0), axis=0)
+    # 1.0 stands in before the first capacity: those hours are zeroed below.
+    known = np.where(started, carried, 1.0).astype(np.float64)
+
+    channels = []
+    for half_life in half_lives_hours:
+        # A weight of 1 until a node has published restarts the average at each
+        # of those hours, so it starts at the first real capacity.
+        weight = np.ones_like(known)
+        weight[1:] = np.where(started[:-1], 1.0 - 0.5 ** (1.0 / half_life), 1.0)
+        average = np.empty_like(known)
+        level = np.zeros(nodes)
+        for t in range(hours):
+            level += weight[t] * (known[t] - level)
+            average[t] = level
+        channels.append(np.where(started, known / average - 1.0, 0.0))
+
+    first = np.where(started.any(axis=0), np.argmax(started, axis=0), hours)
+    length = np.clip(index - first[None, :], 0, None) * started
+    settled = SETTLED_HALF_LIVES * max(half_lives_hours)
+    channels.append(np.minimum(length / settled, 1.0))
+
+    return np.stack(channels, axis=-1).astype(np.float32)
 
 
 @dataclass(frozen=True)

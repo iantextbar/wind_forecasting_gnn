@@ -7,6 +7,7 @@ import pytest
 from scripts.loader.fit import fit_loader
 from scripts.loader.ranges import origins, run_ranges
 from scripts.loader.source import GoldSource
+from scripts.loader.transforms import capacity_history_names
 from scripts.loader.view import GoldView
 
 DEV_SIZE = 20
@@ -35,4 +36,7 @@ def test_a_composed_config_builds_a_source(
 
     batch.check(source.dims)
     assert source.dims.lookback == data.lookback
-    assert source.feature_names == tuple(data.inputs)
+    assert source.feature_names == (
+        *data.inputs,
+        *capacity_history_names(data.capacity_history_half_lives_hours),
+    )

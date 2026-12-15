@@ -24,6 +24,8 @@ from scripts.loader.fit import CAPACITY, LoaderFit
 from scripts.loader.transforms import (
     LOCAL_HOUR_NAMES,
     WIND_KEYS,
+    capacity_history,
+    capacity_history_names,
     capacity_known,
     lagged,
     local_hour_channels,
@@ -40,10 +42,14 @@ EXISTS = "inputs/exists"
 
 
 def feature_names(cfg: DataConfig) -> tuple[str, ...]:
-    """The F channels of ``Batch.x``, in order: ``data.inputs``, then ERA5 u, v
-    with ``weather_features`` and the local hour with ``local_hour_feature`` (the
+    """The F channels of ``Batch.x``, in order: ``data.inputs``, the capacity
+    history (``capacity_history_half_lives_hours``, D-039), then ERA5 u, v with
+    ``weather_features`` and the local hour with ``local_hour_feature`` (the
     D-026 control; off by default, D-018)."""
-    names = list(cfg.inputs)
+    names = [
+        *cfg.inputs,
+        *capacity_history_names(cfg.capacity_history_half_lives_hours),
+    ]
     if cfg.weather_features:
         names += WIND_KEYS
     if cfg.local_hour_feature:
@@ -107,8 +113,9 @@ def to_device(
     """Build the run's tensors from ``view`` with values fitted in ``fitted``.
 
     Args:
-        cfg: the ``data`` config: ``inputs``, ``era5_lag_hours``,
-            ``weather_features``, ``local_hour_feature``, ``stats.target``.
+        cfg: the ``data`` config: ``inputs``, ``capacity_history_half_lives_hours``,
+            ``era5_lag_hours``, ``weather_features``, ``local_hour_feature``,
+            ``stats.target``.
     """
     if fitted.stats.node_ids != view.node_ids:
         raise ValueError("the loader was fitted on another node set than the view")
@@ -119,6 +126,11 @@ def to_device(
     )
 
     columns = [scale_input(view.array(key), channels.get(key)) for key in cfg.inputs]
+    # Already unit-free (a ratio, a share): not scaled again.
+    history = capacity_history(
+        view.array(CAPACITY), cfg.capacity_history_half_lives_hours
+    )
+    columns += [history[..., k] for k in range(history.shape[-1])]
     if cfg.weather_features:
         columns += [
             scale_input(wind[..., k], channels.get(key))

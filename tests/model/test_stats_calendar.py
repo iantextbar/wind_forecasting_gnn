@@ -149,3 +149,26 @@ def test_label_0400_utc_is_local_hour_0():
     codes = encodings(labels)
     assert codes.shape == (4, 4) and codes.dtype == np.float32
     np.testing.assert_allclose(codes[0, :2], [0.0, 1.0], atol=1e-7)
+
+
+def test_capacity_scales_relative_to_its_fit_mean(synthetic_view, stats_config):
+    # NE_B holds 100 MW until hour 700, then 150 MW. Fitted before the step its
+    # std is 0, so a z-score would put 50 / std_floor into the inputs.
+    node = synthetic_view.node_ids.index("NE_B")
+    stats = fit_stats(synthetic_view, slice(0, 700), stats_config)
+    capacity = stats.channels["inputs/capacity_mw"]
+    after = synthetic_view.array("inputs/capacity_mw")[800]
+
+    scaled = capacity.normalize(after)
+
+    assert capacity.relative and capacity.std[node] == stats_config.std_floor
+    assert capacity.mean[node] == pytest.approx(100.0)
+    assert scaled[node] == pytest.approx(0.5)
+    assert np.abs(scaled[np.isfinite(scaled)]).max() < 1
+
+
+def test_a_channel_is_scaled_one_way_only(synthetic_view, stats_config, tune_ranges):
+    both = replace(stats_config, scaled=[*stats_config.scaled, "inputs/capacity_mw"])
+
+    with pytest.raises(ValueError, match="both"):
+        fit_stats(synthetic_view, tune_ranges.fit, both)

@@ -114,3 +114,18 @@ def test_fitting_and_transforms_import_without_torch():
     )
 
     assert result.returncode == 0, result.stderr
+
+
+def test_scale_input_scales_a_relative_channel_by_its_mean():
+    # Capacity: constant in the fit range (std 0), 50% higher afterwards.
+    stats = ChannelStats(
+        mean=np.array([100.0], np.float32),
+        std=np.array([1e-3], np.float32),
+        count=np.zeros(1, np.int64),
+        fallback=np.zeros(1, bool),
+        relative=True,
+    )
+
+    scaled = scale_input(np.array([[100.0], [150.0], [np.nan]]), stats)
+
+    np.testing.assert_allclose(scaled[:, 0], [0.0, 0.5, 0.0], atol=1e-6)

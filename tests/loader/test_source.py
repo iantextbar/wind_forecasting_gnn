@@ -55,7 +55,8 @@ def test_batches_have_the_contract_shapes(tune_source, tune_ranges, synthetic_vi
         batch.check(tune_source.dims)
     assert [b.size for b in batches[:-1]] == [64] * (len(batches) - 1)
     np.testing.assert_array_equal(torch.cat([b.origin for b in batches]), starts)
-    assert tune_source.dims.features == len(tune_source.feature_names) == 7
+    # 7 gold inputs, two capacity-history averages and the history length.
+    assert tune_source.dims.features == len(tune_source.feature_names) == 10
     assert tune_source.dims.calendar == 4
     assert tune_source.context.node_ids == synthetic_view.node_ids
 
@@ -89,7 +90,10 @@ def test_x_is_finite_and_zero_with_share_present_zero_where_missing(
 
     assert missing.any() and torch.isfinite(x).all()
     assert (share[missing] == 0).all()
+    # The capacity-history channels are not gold keys: they come last, finite.
     for k, key in enumerate(names):
+        if key not in synthetic_view.store.metadata["arrays"]:
+            continue
         absent = np.isnan(synthetic_view.array(key))
         assert (x[..., k][absent] == 0).all(), key
 

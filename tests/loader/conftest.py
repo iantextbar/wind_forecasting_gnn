@@ -22,6 +22,8 @@ from scripts.utils.paths import DataPaths
 
 # Short windows: synthetic gold has 2,000 hours.
 LOOKBACK, HORIZON = 24, 6
+# Hours: short enough that the synthetic step at hour 700 shows in both.
+HALF_LIVES = (48, 120)
 INPUTS = [
     "inputs/capacity_factor",
     "inputs/share_present",
@@ -69,6 +71,7 @@ def data_config(stats_config) -> DataConfig:
         horizon=HORIZON,
         inputs=list(INPUTS),
         target_scale="cf_node_z",
+        capacity_history_half_lives_hours=list(HALF_LIVES),
         era5_lag_hours=0,
         weather_features=False,
         local_hour_feature=False,

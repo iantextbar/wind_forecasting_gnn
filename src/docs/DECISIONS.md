@@ -190,6 +190,12 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - 2026-12-14: `node_hour` has `capacity_mw` (GOLD_PLAN G1).
 - **Revisit if:** the target scale matters once the graph is in the model (not tested).
 - 2026-12-14: **the target scale is left open by the user**, to be compared once the first real model runs. Gold stores both CF and capacity in MW (D-040), so the choice is a loader setting.
+- 2026-12-15: **the capacity input is not z-scored** (code-review fix on `model`). Over dev's one-year fit range, capacity is constant for 129 of 152 groups. Their std then falls to the `1e-3` MW floor, and a later step reaches z ≈ 3 × 10⁵ in validation. The loader scales it as `capacity / fit-range mean − 1` (`StatsConfig.relative`), the first form listed above. A short-history group takes its region's pooled mean, like every other fitted value.
+- 2026-12-15: **form of the capacity history decided by the user** (code-review follow-up). A window of raw capacity cannot show the sag, which lasts months (`10_node_behaviour`: the share of new capacity not producing is 91% in weeks 0–3 after a step, 49% in weeks 8–11, 13% in weeks 16–25, about 0 from week 26), and a 168 h lookback sees only a step of the last week. The loader derives, from capacity known at each hour:
+  - `capacity / EMA − 1` for exponential moving averages with half-lives of 4 and 12 weeks (`data.capacity_history_half_lives_hours`): the share added recently, large after a step, fading as the average catches up. The two let a model tell a fresh step from an older one. The values are read off the table above, not fitted.
+  - a history length (0 → 1 over 4 half-lives of the longest average): how far to trust the averages. It stands in for the first months of a node, whose averages have no reference yet.
+  - **No origin is dropped for it:** it is computed once over gold's whole axis from each node's first published capacity, using hours ≤ t only; a late node reads 0 until it publishes. A full trailing window would have cost the first W hours of train in tune and final runs, and late nodes more. Rejected: a moving std, which is 0 over most windows, like the z-score above.
+  - The raw `inputs/capacity_mw` channel stays, scaled relative to the fit mean.
 
 ### D-040 Gold layout and build
 `Decided` · 2026-12-14

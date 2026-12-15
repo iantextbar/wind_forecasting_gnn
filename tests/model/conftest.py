@@ -70,11 +70,11 @@ def stats_config() -> StatsConfig:
     return StatsConfig(
         scaled=[
             "inputs/capacity_factor",
-            "inputs/capacity_mw",
             "weather/u100",
             "weather/v100",
             "targets/training",
         ],
+        relative=["inputs/capacity_mw"],
         target="targets/training",
         min_history_hours=500,
         std_floor=1e-3,
