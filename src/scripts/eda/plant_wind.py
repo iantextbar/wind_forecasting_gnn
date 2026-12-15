@@ -699,7 +699,11 @@ def faulty_impact(
 
 def train_target_totals(paths: DataPaths, end: datetime) -> dict[str, int]:
     """Train ONS node-hours: limited with a training value, and zero-output hours
-    (and those D-032 masks as zero without cause), for scale."""
+    (and those D-032 masks as zero without cause), for scale.
+
+    Like :func:`faulty_impact`, needs silver built without ``faulty_wind_spans``.
+    """
+    require_unfiltered_wind(paths)
     frame = (
         LayerReader(paths)
         .silver(

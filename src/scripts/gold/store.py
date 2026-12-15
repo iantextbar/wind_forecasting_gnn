@@ -27,7 +27,7 @@ import polars as pl
 
 from scripts.utils.provenance import sha256_file
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 META_FILENAME = "_gold_meta.json"
 AXES_DIR = "axes"
 TIME_AXIS = "time"
@@ -59,7 +59,6 @@ class GoldWriter:
         self._root = root
         self._axes: dict[str, dict] = {}
         self._arrays: dict[str, dict] = {}
-        self._labels: dict[str, str] = {}  # axis name -> hash of its labels
         (root / AXES_DIR).mkdir(parents=True, exist_ok=True)
 
     def add_axis(self, name: str, labels: Axis) -> None:
@@ -84,11 +83,11 @@ class GoldWriter:
             np.save(self._root / file, labels, allow_pickle=False)
             content = sha256_file(self._root / file)
 
-        self._labels[name] = content
         self._axes[name] = {
             "file": file,
             "length": len(labels),
             "sha256": sha256_file(self._root / file),
+            "labels_sha256": content,
         }
 
     def add_array(
@@ -153,7 +152,7 @@ class GoldWriter:
             raise GoldFormatError("gold needs a time axis")
         ranges = _check_splits(splits, self._axes[TIME_AXIS]["length"])
 
-        content_hash = self._content_hash(ranges)
+        content_hash = _content_hash(self._axes, ranges, self._arrays)
         metadata = {
             "format_version": FORMAT_VERSION,
             "content_hash": content_hash,
@@ -166,20 +165,6 @@ class GoldWriter:
         (self._root / META_FILENAME).write_text(text, encoding="utf-8")
 
         return content_hash
-
-    def _content_hash(self, splits: Mapping[str, list[int]]) -> str:
-        """Changes only when the data does: labels, arrays and the split ranges
-        (they decide which hours a run trains and is scored on), not provenance.
-        """
-        payload = {
-            "axes": self._labels,
-            "splits": splits,
-            "arrays": {
-                key: [entry["axes"], entry["sha256"]]
-                for key, entry in self._arrays.items()
-            },
-        }
-        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -256,7 +241,8 @@ class GoldStore:
         return array
 
     def verify(self) -> None:
-        """Raise unless every file is present, unchanged and of the recorded shape.
+        """Raise unless every file is present, unchanged and of the recorded shape,
+        and the labels, splits and checksums still give the content hash.
 
         Run it after copying gold to another machine.
         """
@@ -278,6 +264,12 @@ class GoldStore:
                     f"{key}: shape {array.shape} disagrees with axes {entry['axes']}"
                 )
 
+        splits = self.metadata["splits"]
+        if _content_hash(axes, splits, arrays) != self.content_hash:
+            raise GoldFormatError(
+                f"{self.root}: metadata differs from its content hash"
+            )
+
     def _entry(self, section: str, name: str) -> Any:
         try:
             return self.metadata[section][name]
@@ -292,6 +284,24 @@ class GoldStore:
         array.flags.writeable = False
 
         return array
+
+
+def _content_hash(
+    axes: Mapping[str, dict],
+    splits: Mapping[str, list[int]],
+    arrays: Mapping[str, dict],
+) -> str:
+    """Changes only when the data does: labels, arrays and the split ranges
+    (they decide which hours a run trains and is scored on), not provenance.
+    """
+    payload = {
+        "axes": {name: entry["labels_sha256"] for name, entry in axes.items()},
+        "splits": splits,
+        "arrays": {
+            key: [entry["axes"], entry["sha256"]] for key, entry in arrays.items()
+        },
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
 def _check_layout(key: str, array: np.ndarray, entry: dict) -> None:

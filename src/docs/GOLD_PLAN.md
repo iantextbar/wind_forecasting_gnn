@@ -86,7 +86,7 @@ gold/
 | `static/bearing_deg` | ° from north, src → dst | `nodes` positions | diagonal NaN |
 
 - **Shares are 0, not NaN, where silver is null:** nothing is present or known to be limited there (D-018, D-038).
-- **`exists` uses only the past.** The earlier proposal, `members_expected > 0`, looks ahead (a span ends at the last row). Both give the same values today, because no group retires.
+- **`exists` uses only the past.** The earlier proposal, `members_expected > 0`, looks ahead (a span ends at the last row). They differ on 24 group-hours: `CJU_BAALV` has no expected member on 2022-05-31 (local), inside its span, and `exists` stays true there.
 - **Node order:** `stable_group`, ascending. `nodes.parquet` holds `stable_group`, `region`, `state`, `latitude`, `longitude`, `position_source`, `prevailing_from_deg`.
 - **The 7 groups without a SIGEL direction stay null.** ERA5's train-mean stand-in is fitted, so the edge builder computes it.
 - **`[dst, src]`** matches D-006's edge masks. The EDA has four geometry versions, two of which disagree, so this one is tested.
@@ -221,7 +221,7 @@ Files: `gold/channels.py` (registry), `gold/hourly.py`.
 **Exit:**
 - All 12 channels are built; a shuffled or incomplete part raises an error.
 - S1 holds on the real data.
-- `exists` has 6,227,856 true hours.
+- `exists` has 6,227,880 true hours.
 - `share_present == 0` exactly where `capacity_factor` is NaN.
 - S2's truncation test passes from synthetic bronze through silver to gold (reuse `tests/silver/silver_synthetic.py`).
 

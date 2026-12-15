@@ -37,7 +37,7 @@ from scripts.silver.splits import SPLITS
 from scripts.silver.time import hour_grid, local_to_utc, study_window
 from scripts.utils.files import swap_into_place
 from scripts.utils.paths import DataPaths
-from scripts.utils.provenance import git_commit
+from scripts.utils.provenance import git_commit, hash_sources
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +133,8 @@ def build_gold(
     fingerprint = _fingerprint(config, channels, fingerprints)
 
     if not force and (existing := _open_existing(paths.gold)) is not None:
-        if existing.metadata["provenance"].get("fingerprint") == fingerprint:
+        unchanged = existing.metadata["provenance"].get("fingerprint") == fingerprint
+        if unchanged and _is_intact(existing):
             logger.info("gold: up to date, skipped")
             return GoldReport("skipped", existing.content_hash)
 
@@ -169,6 +170,9 @@ def silver_lineage(
 ) -> tuple[dict[str, str], dict[str, list[str]]]:
     """Fingerprints of the silver ``tables``, and the download-time range of every
     raw source behind them, found by following their silver inputs.
+
+    Raises if a table was built from another version of a silver input than the
+    one on disk: its values would predate the download times recorded for them.
     """
     fingerprints: dict[str, str] = {}
     downloads: dict[str, list[str]] = {}
@@ -180,16 +184,19 @@ def silver_lineage(
             continue
         seen.add(table)
 
-        meta_file = paths.silver / table / SILVER_META_FILENAME
-        if not meta_file.is_file():
-            raise GoldBuildError(f"silver table {table!r} has not been built")
-        meta = json.loads(meta_file.read_text())
+        meta = _silver_metadata(paths, table)
         if table in tables:
             fingerprints[table] = meta["fingerprint"]
 
         for ref, entry in meta["inputs"].items():
             layer, name = ref.split("/", 1)
             if layer == "silver":
+                current = _silver_metadata(paths, name)["fingerprint"]
+                if entry["fingerprint"] != current:
+                    raise GoldBuildError(
+                        f"silver table {table!r} was built from an older {name!r}; "
+                        "run `python -m scripts.silver` to rebuild it"
+                    )
                 pending.append(name)
             elif times := entry.get("raw_modified_utc"):
                 known = downloads.get(ref, times)
@@ -198,15 +205,17 @@ def silver_lineage(
     return dict(sorted(fingerprints.items())), dict(sorted(downloads.items()))
 
 
+def _silver_metadata(paths: DataPaths, table: str) -> dict:
+    meta_file = paths.silver / table / SILVER_META_FILENAME
+    if not meta_file.is_file():
+        raise GoldBuildError(f"silver table {table!r} has not been built")
+
+    return json.loads(meta_file.read_text())
+
+
 def code_hash() -> str:
     """SHA-256 over the source files of the gold, silver and utils packages."""
-    digest = hashlib.sha256()
-    for directory in _CODE_DIRS:
-        for path in sorted(directory.glob("*.py")):
-            digest.update(f"{directory.name}/{path.name}".encode())
-            digest.update(path.read_bytes())
-
-    return digest.hexdigest()
+    return hash_sources(_CODE_DIRS)
 
 
 def _fingerprint(
@@ -228,6 +237,16 @@ def _fingerprint(
         "polars": pl.__version__,
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
+def _is_intact(store: GoldStore) -> bool:
+    try:
+        store.verify()
+    except GoldFormatError as error:
+        logger.warning("gold on disk is damaged, rebuilding: %s", error)
+        return False
+
+    return True
 
 
 def _open_existing(root: Path) -> GoldStore | None:

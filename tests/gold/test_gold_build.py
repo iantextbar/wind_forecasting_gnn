@@ -96,6 +96,37 @@ def test_a_failed_check_leaves_the_previous_gold(paths):
     assert not list(paths.root.glob(".gold*"))
 
 
+@pytest.mark.parametrize("damage", ["delete", "alter"])
+def test_damaged_gold_is_rebuilt_instead_of_skipped(paths, damage):
+    first = build_gold(paths, CONFIG)
+    array = paths.gold / "inputs" / "capacity_factor.npy"
+    if damage == "delete":
+        array.unlink()
+    else:
+        array.write_bytes(array.read_bytes()[:-1])
+
+    second = build_gold(paths, CONFIG)
+
+    assert (second.status, second.content_hash) == ("built", first.content_hash)
+    GoldStore.open(paths.gold).verify()
+
+
+def test_silver_built_from_an_older_input_is_refused(paths):
+    upstream = paths.silver / "upstream"
+    upstream.mkdir()
+    (upstream / "_silver_meta.json").write_text(
+        json.dumps({"fingerprint": "upstream-2", "inputs": {}})
+    )
+    meta_file = paths.silver / "node_hour" / "_silver_meta.json"
+    meta = json.loads(meta_file.read_text())
+    meta["inputs"]["silver/upstream"] = {"fingerprint": "upstream-1"}
+    meta_file.write_text(json.dumps(meta))
+
+    with pytest.raises(GoldBuildError, match="older 'upstream'"):
+        build_gold(paths, CONFIG)
+    assert not paths.gold.exists()
+
+
 def test_missing_silver_fails_before_building(paths):
     (paths.silver / "nodes" / "_silver_meta.json").unlink()
 

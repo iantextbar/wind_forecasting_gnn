@@ -148,6 +148,25 @@ def test_a_wrong_shape_is_caught_on_load(tmp_path):
         store.verify()
 
 
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda m: m["splits"]["train"].__setitem__(1, m["splits"]["train"][1] - 1),
+        lambda m: m["axes"]["node"].__setitem__("labels_sha256", "0" * 64),
+        lambda m: m.__setitem__("content_hash", "0" * 64),
+    ],
+)
+def test_verify_catches_edited_metadata(tmp_path, edit):
+    write(tmp_path / "gold")
+    meta_file = tmp_path / "gold" / META_FILENAME
+    meta = json.loads(meta_file.read_text())
+    edit(meta)
+    meta_file.write_text(json.dumps(meta))
+
+    with pytest.raises(GoldFormatError, match="content hash"):
+        GoldStore.open(tmp_path / "gold").verify()
+
+
 def test_unknown_format_version_is_refused(tmp_path):
     write(tmp_path / "gold")
     meta_file = tmp_path / "gold" / META_FILENAME
