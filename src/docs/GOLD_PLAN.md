@@ -6,8 +6,12 @@
 |---|---|---|
 | G0 decisions | `gold` | `Done` 2026-12-14 |
 | G1 silver change | `gold-silver` | `Done` 2026-12-14 (merged straight to `main`, PR #7) |
-| G2 store, G4 static arrays | `gold-store` | `Not started` |
+| G2 store, G4 static arrays | `gold-store` | `Done` 2026-12-14 (merged into `gold`, PR #9) |
 | G3 hourly arrays, G5 build and acceptance | `gold-build` | `Not started` |
+
+**Results**
+- **G2:** the exit criteria are covered by `tests/gold/test_store.py`, which passes.
+- **G4, on real silver:** 152 groups in silver's order; distance symmetric with a zero diagonal, within 0.0002 km of `eda.silver.group_pairs` over 11,476 pairs; bearing NaN only on the diagonal. Over 1,080 RN → CE pairs the median bearing is 300°, and 99.8% lie between west and north-west (247.5–337.5°). The due-east case is in `tests/gold/test_static.py`.
 
 ## Context
 Silver is done and the gold design was confirmed with the professor (2026-12-11). Gold will be built in **several separate sessions**, so they need one spec that fixes the format, the interfaces between components, and what "done" means. Gold must serve every model in the paper unchanged.
