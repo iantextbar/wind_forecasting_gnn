@@ -237,6 +237,11 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **Time axis kept, of length T' = T or 1:** one graph per input hour, or one graph from the weather at the forecast origin (both allowed by D-018). Edge features are computed on the GPU per batch (D-004), never stored: about 6 features per pair cost about 1.5 GB at T' = 168 and about 9 MB at T' = 1. The model design (phase 7) chooses; builders do not change.
   - **One entry per relation:** the graph is a mapping from relation name to its edges (`"farm→farm"` now). Only dense `Edges` and `farm→farm` are built now, because the heterogeneous graph (D-019) is an idea, not a decision. If it goes ahead, a `NeighbourEdges` type (each cell's fixed nearby cells) is added for cell → cell, where dense would need about 6 GB per layer.
 
+- 2026-12-15: **amended by the user (MODEL_PLAN §A.1, D-041): farm → farm edges are a PyG edge list, not a dense mask.** `Edges(index: [2, E], features: [E, F], feature_names, graphs = B·T', nodes = N)`, the B·T' graphs of a batch forming one graph (node n of graph g = b·T' + t at flat index g·N + n); `to_dense()` gives the `[B, T', N_dst, N_src]` mask for tests and fixed-graph consumers. One entry per relation stays (`"farm→farm"`). The planned `NeighbourEdges` type for D-019 is no longer needed: an edge list covers cell → cell.
+  - **Why:** sparsity from the wind is the point of the proposed model. Measured on gold (1,127 train hours, one per day): the hourly ERA5 hard mask links a median 12.7% of node pairs (10th–90th percentile 10.7–19.9%), about 22 incoming edges per node; the fixed prevailing direction 10.9%; 21.8% among pairs under 100 km. GATv2-style attention needs a vector per edge, and the graph differs per sample and hour, so an edge list computes only the edges that are on. Estimated activation memory per attention layer (B = 32, N = 152, 4 heads × 64, bf16): about 0.4 GB dense vs 0.05 GB as an edge list at T' = 1; about 64 GB (infeasible) vs 8 GB at T' = 168. The estimate is replaced by M10's measurement.
+  - **Unchanged:** a missing edge is the same model as a blocked pair (−∞ before the softmax); edges are computed per batch on the GPU (D-004), never stored; T' = 1 or L.
+  - **Learned attenuation over all pairs** (the reason given above for dense) is kept as the `full` edge builder with a learned decay, an ablation (D-035 amendment).
+
 ### D-007 Number of nodes N, and dense vs. top-k attention
 `Decided` · 2026-11-21
 - **Question:** how many nodes N (plants or conjuntos) the model will have.
@@ -260,10 +265,12 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **Position:** capacity-weighted centre of the group's turbines, filtered by commissioning date (SIGEL is a current snapshot); ERA5 `u`/`v` are read at that point. Groups without turbines fall back to collector coordinates. `02_node_definition` §8 (`scripts.eda.nodes.turbine_centres`; operating = `OPERACAO` in `Sim`, `Operação`, a field coded inconsistently): 144 groups, farthest turbine from the centre a median 7.1 km, 90% within 16.2 km, maximum 56.5 km; collector coordinates are a median 2.1 km from the centre, 90% within 9.6 km, maximum 49.3 km.
 
 ### D-016 GNN layers on dense tensors
-`Proposed` · 2026-11-21
+`Decided` · 2026-12-15 (proposed 2026-11-21; amended below: PyG edge lists for the proposed model)
 - **Decision:** GNN layers are written in plain PyTorch and operate on dense tensors, in the format fixed by D-006.
 - **Why:** small graphs whose edges change at every step batch naturally as tensors. Most reference models (Graph WaveNet, AGCRN, MTGNN, StemGNN, FourierGNN) are written this way, and custom layers (masked attention, learned distance decay) are short.
 - **Trade-off:** GATv2-style attention and heterogeneous graphs (e.g. station → plant) must be written by hand.
+
+- 2026-12-15: **amended by the user (D-041, MODEL_PLAN §A.1):** the proposed model's graph layers use PyTorch Geometric on edge lists (D-006 amendment); the GNN baselines stay plain dense PyTorch as published (one graph shared by every sample and hour, one scalar per pair, learned adjacencies positive on every pair, so a dense A·X is cheaper and keeps the official structure for D-017's fidelity check). `torch_geometric` is a core dependency without compiled extensions. Status: Proposed → Decided.
 
 ### D-018 Weather is used only to build edges
 `Decided` · 2026-11-21
@@ -331,6 +338,9 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **Status:** idea, not decided; to settle in phase 7 with the forms above.
 - **Status:** proposed for phase 7; the choice between forms is made on validation.
 
+- 2026-12-15: **amended by the user (D-041, MODEL_PLAN §A.2): the edge set and the decay are separate choices.** Edge builders (`none`, `full`, `distance_topk`, `prevailing`, `hourly_hard`) decide which edges exist; decays (`none`, `distance_kernel`, `learned_distance`, and `wind_conditioned` in phase 7) give a weight w ∈ [0, 1] per existing edge, 1 on self-loops, applied as a gate outside the softmax. Any decay combines with any builder by config. The learned decay's main use is **on the sparse wind graph**; the fully connected form (`full` + decay, "no cutoff" above) is an ablation. Dense attention over all pairs is no longer the plan (D-006 amendment); the full graph is affordable at T' = 1 (739k edges per batch of 32), and per hour it would need dot-product attention or a cut-off on the decay, a phase-7 choice.
+  - **Hourly wind features on edges are configured** (`edges.wind_features`), never automatic: off for ladder steps 1–4, so those steps use no hourly weather through the edge set, the decay or attention.
+
 ### D-036 Path-consistent edges from back-trajectories
 `Proposed` · 2026-12-05
 - **Idea (suggested in the user's notes):** from each farm, trace the air backwards through the hourly ERA5 wind field for H hours. The cells and farms the air passed through become sources, with lag = travel time. An edge exists only if the flow was consistent along the whole path, not just aligned at the two ends. This sets the method apart from endpoint-alignment methods (WD-STGNN, DGTK-Net, as named in the notes; not checked here).
@@ -338,8 +348,6 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Level:** 100 m (friction slows it) or 850 hPa (moves with weather systems); compare.
 - **Cost:** cheap and without learned parameters, so it can be precomputed and stored sparse (the D-004 exception).
 - **Expected (*inference*):** under the northeast's steady trades, paths are nearly straight, so path consistency and endpoint alignment mostly agree there; they should differ where the flow curves (the South's fronts). Over the northeast, trajectories end in ocean cells, so the method pairs with D-019: trajectories choose which cells connect to each farm, which also thins the cells.
-
-## Training and efficiency
 
 ## Training and efficiency
 
@@ -374,11 +382,31 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Debug flag:** a config option turns on deterministic algorithms (`torch.use_deterministic_algorithms(True)`, `cudnn.deterministic=True`, `cudnn.benchmark=False`, `CUBLAS_WORKSPACE_CONFIG=:4096:8`) on one machine. It is for checking that a refactor didn't change results or for chasing a NaN, never for reported results.
 - 2026-11-21: Proposed → Decided (the user wants statistical reproducibility).
 
+- 2026-12-15: **note (D-041):** per-edge aggregation on the GPU (PyG's scatter) uses atomic additions, which are not bit-reproducible; this is within the statistical reproducibility above. The deterministic debug flag still gives identical results on CPU, where M4's resume test runs.
+
 ### D-017 Training loop and models written in-house
 `Decided` · 2026-11-21
 - **Decision:** one shared plain-PyTorch training loop for all models, and every model written in-house. Baselines (Graph WaveNet, AGCRN, DCRNN, …) are adapted from their official implementations.
 - **Why:** every model runs under the same loop, so a comparison differs only by the model.
 - **Requires:** check each baseline's licence and credit the source in the code.
+
+### D-041 Modelling code architecture
+`Decided` · 2026-12-15
+- **Decision** (by the user; full spec, interfaces, components and exit criteria in [MODEL_PLAN.md](MODEL_PLAN.md)):
+  - **Packages under `src/scripts/`, one responsibility each:** `loader/` (gold view, ranges and origins, fitted statistics, transforms, batches), `edges/` (edge types, builders, decays), `models/` (`fitted/`, `nograph/`, `gnn/`, `proposed/`), `engine/` (loop, losses, precision, checkpoints, tracker protocol), `evaluation/` (numpy and polars, no torch), `train/` (entry point `python -m scripts.train [-m]`), `conf/` (Hydra YAML).
+  - **Fitting in one place:** every fitted value (scalers, target scale, climatologies, the regional fallback, the ERA5 stand-in direction for the 7 groups without SIGEL's) is fitted in loader fitting on the run's fit range only.
+  - **Edges:** PyG edge lists for the proposed model, dense for the baselines (D-006, D-016 amendments); edge builder and decay are separate config groups (D-035 amendment).
+  - **Config:** Hydra Compose API only, YAML inside the package, dataclass schemas; objects built by `_target_` + `instantiate`, with no central registry, so parallel branches add files and never edit a shared one.
+  - **Tracking:** W&B, one project for both machines; run id = run key; checkpoints and forecasts as artifacts with aliases `latest`, `best`, `final`.
+  - **Install:** core dependencies `hydra-core`, `omegaconf`, `wandb`, `einops`, `torch_geometric` (no compiled extensions); torch through uv extras (`cpu` locally, `cu128` on the IME server); Colab keeps its preinstalled torch (`pip install -e .`).
+  - **Robust to the ablations:** every ladder step and control is a config preset, a test checks that consecutive steps differ only in the intended keys, and every decay passes one shared contract suite (MODEL_PLAN S12).
+- **Rejected:**
+  - Lightning, tsl or BasicTS as the framework: D-017 wants an in-house loop, and none handles per-sample, per-hour edges. Their patterns are borrowed (MODEL_PLAN §A.3), no code taken.
+  - PyG Temporal for the baselines: reimplementations, not the official code; last release March 2025.
+  - Dense masks for the proposed model (the previous D-006); `@hydra.main` (CLAUDE.md); central registries; edges stored on disk (D-004).
+- **Trade-off:** two graph formats (edge lists and dense matrices), bridged by `Edges.to_dense()` and `dense_weights()`.
+- **Revisit if:** M10's measured memory shows the edge list gives no gain at T' = 1 and per-hour propagation is dropped.
+
 
 ## Experiments and infrastructure
 
@@ -386,6 +414,8 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 `Proposed` · 2026-11-21
 - **Decision:** a dev-mode config with a small subset (~20 nodes × 1 year) for fast iteration and smoke tests. Tune hyperparameters on one fold with early stopping (ASHA/Hyperband). Run all folds × seeds only for final results.
 - 2026-12-10: **dev subset** (agreed with the user): about 20 northeast groups from Rio Grande do Norte into Ceará, so it holds upwind–downwind pairs 100–300 km apart (`07` §5, `09` §6), over the last train year (2023-11 → 2024-10, the most curtailed one). Purpose: smoke tests and debugging, including a check that reversing the edge directions costs accuracy there (if nothing changes, the edges are not wired in). No design choice is made on it. The group list is fixed in phase 5.
+
+- 2026-12-15: the dev group list is fixed in MODEL_PLAN's M2 and committed as `conf/data/nodes/dev.yaml`, with its selection rule and output.
 
 ### D-013 Running experiments on Colab
 `Proposed` · 2026-11-21
@@ -395,6 +425,8 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - Notebooks stay thin and run `!python -m <pkg>.train -m …` as a subprocess.
 - **Why:** Colab sessions time out, and Hydra doesn't resume an interrupted multirun.
 - **Requires:** every run is skippable. A run exits early if it already completed (a completion marker on Drive, or a finished W&B run with the same config).
+
+- 2026-12-15: **amended (D-041):** Hydra is used only through the Compose API, so "Hydra multirun" means `python -m scripts.train -m …`: the grid is expanded with Hydra's override parser and run sequentially, each run skipped if its run key is done. The completion marker is a `DONE` file in the run folder; the W&B run id is the run key, so a resumed run continues the same W&B run.
 
 ### D-014 Where things run
 `Proposed` · 2026-11-21
@@ -522,6 +554,9 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Optional:** variants of AR and the no-graph model with weather inputs (ARX).
 - 2026-12-04: include a distance-based graph with about the same number of neighbours as the weather-driven graph, to separate the effect of sparsity from that of wind direction (agreed with the user).
 
+- 2026-12-15: **scope set by the user (D-041):** four GNN baselines, adapted from their official MIT code: Graph WaveNet, MTGNN, AGCRN and DCRNN. DCRNN is the first to cut, then MTGNN (ROADMAP's cut list). Their edges: their published learned adjacency, or `dense_weights` of an edge builder and decay, by config.
+  - **Candidates, `Open`** (sent by the professor): StemGNN and FourierGNN. Facts (checked 2026-12-15): both are univariate as published (`[B, L, N]`) and learn their dependencies without a given graph; StemGNN's repo has no licence file and calls `torch.rfft`/`irfft`, removed from current PyTorch, so it would be reimplemented from the paper; FourierGNN is MIT and hardcodes `cuda:0`. To decide by Dec 19 on: what each adds beyond the learned-graph baselines already chosen; its adaptation cost; D-015's run budget (each GNN baseline costs 3 final seeds). Built as MODEL_PLAN's gated component M9c only if chosen.
+
 ### D-026 Weather-as-features control
 `Decided` · 2026-11-21
 - **Decision:** a required experiment: the proposed model with weather as node features and non-weather edges (distance-based or fully connected).
@@ -547,3 +582,14 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - **Core vs optional:** proposed core 1, 2, 4, 6 and 7; optional 3 and 5. The compute budget decides (D-015): each step runs with every seed (D-021).
 - **Report by region** (northeast vs South): the trade winds keep the northeast's graph nearly static, while fronts make the South's vary (the user's hypothesis, confirmed by `06` §6: the hourly edge differs from the fixed one in 7% of edge-hours in the northeast and 33% in the South). A pooled score is dominated by the northeast (93% of nodes), where steps 4 and 5 will be close. The South has 13 nodes, so its result is noisy.
 - **Scope (*inference*):** steps 6 and 7 are new model code in phase 7, which ends on Jan 10 (ROADMAP). If time runs short, 7 is the first to go, as D-019 already is.
+- 2026-12-15: **written as edge builder × decay** (D-035 amendment, MODEL_PLAN §A.2). Which pairing is reported per step is settled in phase 7; the code allows every pairing:
+
+| Step | Edge builder | Decay | Wind features |
+|---|---|---|---|
+| 1 no graph | `none` | `none` | off |
+| 2 distance | `distance_topk` | `distance_kernel` | off |
+| 3 learned distance | `distance_topk` or `full` | `learned_distance` | off |
+| 4 fixed direction | `prevailing` | `none` or `learned_distance` | off |
+| 5 hourly hard | `hourly_hard` | `none` | on |
+| 6 hourly soft (main) | `hourly_hard` | `wind_conditioned` | on |
+| 6 ablation | `full` | `wind_conditioned` | on |

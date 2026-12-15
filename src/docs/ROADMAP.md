@@ -8,7 +8,15 @@ Phases from data to paper. Each phase has a target window, a status and exit cri
 - **Weather and other features** are prepared in every data phase (1–5) alongside the ONS data. Node features are not all decided yet.
 
 ## Current position
-*Updated 2026-12-14.*
+*Updated 2026-12-15.*
+
+**Gold is merged into `main` (PR #12), and the plan for the rest of phase 5 is approved:** [MODEL_PLAN.md](MODEL_PLAN.md) (D-041) on branch `model`. It covers the loader, edge builders and decays, training loop, evaluation, Hydra and W&B runs on both machines, every baseline (five fitted, MLP, LSTM, Graph WaveNet, MTGNN, AGCRN, DCRNN) and a v0 of the proposed model, with a global definition of success (S1–S13) and exit criteria per component. **Next: M1 (foundation) on `model-foundation`**, then the components in three waves of 2–3 parallel worktree sessions.
+
+**Decided with the user (2026-12-15):** PyG edge lists for the proposed model and dense PyTorch for the baselines (D-006, D-016 amended); edge builder and decay as separate choices, the learned decay mainly on the sparse wind graph (D-035, D-037 amended); four GNN baselines (D-025); einops as a core dependency. **Open:** StemGNN and FourierGNN as further baselines (D-025), to decide with the professor by Dec 19.
+
+**Schedule:** M1 on Dec 16, the component waves Dec 16–21, integration Dec 22–23. Phase 6 runs therefore start around Dec 23 instead of Dec 14; phase 7 keeps the Jan 10 freeze and starts with v0 already built.
+
+*Previous update (2026-12-14):*
 
 **Phases 3 and 4 are done, and so are the gold arrays** (first part of phase 5): [GOLD_PLAN.md](GOLD_PLAN.md) (D-040) is met on branch `gold`, with its results there. `gold` still has to reach `main`. **Next: the plan for the rest of phase 5** (loader, edge builders, training loop, evaluation).
 
@@ -40,9 +48,9 @@ Phase 2 (done except D-015, merged in PR #3, 2026-12-05). The EDA is organized b
 | 2 | Bronze EDA and data decisions | Nov 25 – Dec 3 (ONS + SIGEL first) | `In progress` |
 | 3 | Silver layer | Nov 28 – Dec 6 (ONS + SIGEL first) | `Done` |
 | 4 | Silver EDA | Dec 7 – Dec 9 | `Done` |
-| 5 | Gold layer and infrastructure | Dec 7 – Dec 13 (gold arrays: Dec 14 – 16) | `In progress` |
-| 6 | Baselines | Dec 14 – Dec 20 | `Not started` |
-| 7 | Proposed model (iterated on validation) | Dec 21 – Jan 10 | `Not started` |
+| 5 | Gold layer and infrastructure | Dec 7 – Dec 13 (gold arrays: done Dec 14; modelling code: Dec 16 – 23) | `In progress` |
+| 6 | Baselines | Dec 23 – Dec 30 (was Dec 14 – 20) | `Not started` |
+| 7 | Proposed model (iterated on validation) | Dec 23 – Jan 10 (v0 built in phase 5) | `Not started` |
 | 8 | Edge-source comparison | Jan 11 – Jan 17 | `Not started` |
 | 9 | Final evaluation on test | Jan 18 – Jan 24 | `Not started` |
 | 10 | Writing and submission | Jan 25 – Jan 31 | `Not started` |
@@ -157,7 +165,8 @@ Start drafting the related-work, data and method sections in December, alongside
   - dev mode (D-012)
   - run logging (D-011) and skippable runs (D-013)
   - a smoke test running end to end in dev mode
-- **Gold arrays: done (2026-12-14), [GOLD_PLAN.md](GOLD_PLAN.md) is the spec.** Where the notes below differ, it prevails. This covers the shared gold layer; the other exit criteria are open.
+- **Gold arrays: done (2026-12-14), [GOLD_PLAN.md](GOLD_PLAN.md) is the spec.** Where the notes below differ, it prevails. This covers the shared gold layer.
+- **The other exit criteria: [MODEL_PLAN.md](MODEL_PLAN.md) is the spec** (2026-12-15, D-041), with its components M1–M11 and success criteria S1–S13; it also builds the baselines' and v0's model code, so phases 6 and 7 start with their code done. Where the notes below differ, it prevails.
 - **Design discussed with the user (2026-12-10/11), before any gold code.** Decided entries are in DECISIONS.md; the rest waits for the user.
   - **Decided:** drop samples whose targets cross a split boundary (D-020); train only on origins with at least one valid target in 1–12 h, evaluate every origin (D-008); early stopping on the training-target loss, design choices on the main score (D-022); metrics also by season (D-022); dev subset of ~20 groups from RN into CE over the last train year (D-012).
   - **Decided (2026-12-11, D-002): gold is fold-agnostic.** One hourly time axis over the whole study period with the split dates as metadata; nothing fitted stored in the arrays (scalers, climatologies and the regional fallback are computed by the loader from the run's training range, extending D-001); sample indexes built at run start from the masks and the run's ranges (D-008). So the refit on train + validation (D-021) needs no second gold.
@@ -174,7 +183,7 @@ Start drafting the related-work, data and method sections in December, alongside
   - **Silver/utils cleanups still open** (from the 2026-12-11 code review; any edit there changes silver's code hash; split dates and the input/target column roles were done with G1; the local-time label helper and the edge-geometry module on 2026-12-15): other time-label helpers into `scripts.silver`; one ERA5 interpolation shared with the EDA; collector coordinates kept in `nodes`; the schema's capacity bound derived from config. The EDA keeps its own direction code, which in places takes upwind from the destination's wind; edge builders use `scripts.edges.geometry` (the source's, D-004).
 
 ### 6. Baselines
-- **Work:** the simple baselines first (D-024), then the further baselines (D-025). Decide which edges the GNN baselines get.
+- **Work:** the simple baselines first (D-024), then the further baselines (D-025): MLP, LSTM, and the GNN baselines Graph WaveNet, MTGNN, AGCRN and DCRNN (StemGNN and FourierGNN if decided). Their code comes from MODEL_PLAN. Decide which edges the GNN baselines get (their learned adjacency, or a builder and decay by config).
 - **Exit criteria:** validation results for every baseline, logged in W&B.
 
 ### 7. Proposed model
@@ -201,6 +210,6 @@ Start drafting the related-work, data and method sections in December, alongside
 ## If time runs short
 Cut in this order:
 1. rolling-origin folds (D-021)
-2. the number of GNN baselines, down to 2 (D-025)
+2. the number of GNN baselines, from 4 down to 2: DCRNN first, then MTGNN (D-025)
 3. extra node features
 4. the weather-node variant (D-019) and back-trajectory edges (D-036)
