@@ -17,7 +17,12 @@ import torch
 from torch import Tensor
 
 from scripts.edges.base import FARM, EdgeBuilder, EdgeDecay, Edges, Graph, _probe_batch
-from scripts.edges.builders.features import edge_features, feature_names, window_wind
+from scripts.edges.builders.features import (
+    EdgeFeatures,
+    GeometryFeatures,
+    WindFeatures,
+    window_wind,
+)
 from scripts.loader.batch import Batch, StaticContext
 
 logger = logging.getLogger(__name__)
@@ -26,17 +31,18 @@ logger = logging.getLogger(__name__)
 class PairBuilder(EdgeBuilder):
     """A builder that switches each ordered pair on or off.
 
-    Subclasses give :meth:`index`, the flat ``[2, E]`` edges of the batch in the
-    forward direction with exactly one self-loop per node; this class applies
-    ``reverse`` and attaches the features.
+    Which edges exist is the subclass's answer, in :meth:`index`. What those edges
+    carry is the answer of ``features``, an :class:`~features.EdgeFeatures`. This
+    class puts the two together and applies ``reverse``.
 
     Args:
         context: static geometry of the run's nodes.
         per_hour: one graph per input hour (T' = L) instead of the origin's.
         reverse: flip every edge except self-loops (j → i for each i → j), the
             control that tests whether the direction matters (D-037).
-        wind_features: attach the hourly :data:`~features.WIND_FEATURES` (D-035).
-            Off for ladder steps 1–4, so they use no hourly weather.
+        wind_features: the edges carry :class:`~features.WindFeatures` (D-035)
+            instead of :class:`~features.GeometryFeatures`. Off for ladder steps
+            1–4, so they use no hourly weather.
     """
 
     def __init__(
@@ -49,28 +55,25 @@ class PairBuilder(EdgeBuilder):
     ) -> None:
         super().__init__(context, per_hour=per_hour)
         self.reverse = reverse
-        self.wind_features = wind_features
-        self.feature_names = feature_names(wind_features)
-        if wind_features:
-            # The edge set may be fixed, but its features then follow the hourly
-            # wind, so a fixed-graph consumer must refuse it (`dense_weights`).
-            # Only ever raised here: a class that always reads the wind says so
-            # in its body, and this never lowers it.
-            self.reads_wind = True
+        self.features: EdgeFeatures = (
+            WindFeatures() if wind_features else GeometryFeatures()
+        )
+        # Either part can bring the hourly wind in: the edges, which the class
+        # declares, or their features. A fixed-graph consumer must refuse both
+        # (`dense_weights`).
+        self.reads_wind = type(self).reads_wind or self.features.reads_wind
 
     def forward(self, batch: Batch) -> Graph:
         steps = self.steps(batch)
-        graphs = batch.size * steps
 
         index = self.index(batch, steps)
         if self.reverse:
             index = index.flip(0)
-        wind = window_wind(batch, steps) if self.wind_features else None
         edges = Edges(
             index=index,
-            features=edge_features(self.context, index, wind),
-            feature_names=self.feature_names,
-            graphs=graphs,
+            features=self.features.compute(self.context, index, batch, steps),
+            feature_names=self.features.names,
+            graphs=batch.size * steps,
             nodes=self.context.nodes,
             steps=steps,
         )
@@ -78,7 +81,7 @@ class PairBuilder(EdgeBuilder):
             "%s: %d edges over %d graphs of %d nodes",
             type(self).__name__,
             index.shape[1],
-            graphs,
+            edges.graphs,
             self.context.nodes,
         )
         return {FARM: edges}
