@@ -122,9 +122,20 @@ def test_silver_built_from_an_older_input_is_refused(paths):
     meta["inputs"]["silver/upstream"] = {"fingerprint": "upstream-1"}
     meta_file.write_text(json.dumps(meta))
 
-    with pytest.raises(GoldBuildError, match="older 'upstream'"):
+    with pytest.raises(GoldBuildError, match="older 'silver/upstream'"):
         build_gold(paths, CONFIG)
     assert not paths.gold.exists()
+
+
+def test_bronze_rebuilt_after_silver_is_refused(paths):
+    build_gold(paths, CONFIG)
+    meta_file = paths.bronze / "src" / "_bronze_meta.json"
+    meta = json.loads(meta_file.read_text()) | {"fingerprint": "bronze-2"}
+    meta_file.write_text(json.dumps(meta))
+
+    # Not "up to date": silver still holds the old bronze's values.
+    with pytest.raises(GoldBuildError, match="older 'bronze/src'"):
+        build_gold(paths, CONFIG)
 
 
 def test_missing_silver_fails_before_building(paths):

@@ -120,6 +120,15 @@ def test_duplicates_and_null_tokens_are_reported_not_dropped(paths):
     assert meta["parts"][1]["casts"] == {}
 
 
+def test_changed_reading_code_rebuilds(paths, monkeypatch):
+    assert build_bronze(SPEC, paths).status == "built"
+
+    monkeypatch.setattr("scripts.bronze.build.code_hash", lambda: "edited")
+
+    assert build_bronze(SPEC, paths).status == "built"
+    assert build_bronze(SPEC, paths).status == "skipped"
+
+
 def test_unchanged_inputs_are_skipped_and_changed_inputs_rebuilt(paths):
     assert build_bronze(SPEC, paths).status == "built"
     assert build_bronze(SPEC, paths).status == "skipped"

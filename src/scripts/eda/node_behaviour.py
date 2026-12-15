@@ -40,7 +40,7 @@ from scripts.eda import silver as se
 from scripts.eda import spatial_decay as sd
 from scripts.silver.build import LayerReader
 from scripts.silver.nodes import GROUP, NODE
-from scripts.silver.time import HOUR, ONS_TIME_ZONE, TIME
+from scripts.silver.time import TIME, local_start
 from scripts.utils.paths import DataPaths
 
 logger = logging.getLogger(__name__)
@@ -100,7 +100,7 @@ class TrainData:
 
 def local_days(times: pl.Series) -> np.ndarray:
     """Local (Brasília) day index ``[T]`` of end-labelled UTC hours, from 0."""
-    dates = (times - HOUR).dt.convert_time_zone(ONS_TIME_ZONE).dt.date()
+    dates = local_start(times).dt.date()
     first = dates.min()
     return ((dates - first).dt.total_days()).to_numpy().astype(np.int64)
 
@@ -883,7 +883,7 @@ def wind_sums_by_hour(paths: DataPaths, end: datetime) -> pl.DataFrame:
             .select(GROUP, TIME, speed.alias("era5_ms"))
             .collect(engine="streaming")
         )
-        local_hour = (pl.col(TIME) - HOUR).dt.convert_time_zone(ONS_TIME_ZONE).dt.hour()
+        local_hour = local_start(pl.col(TIME)).dt.hour()
         out.append(
             measured.join(era5, on=[GROUP, TIME], how="inner")
             .filter(y.is_not_null())
@@ -908,7 +908,7 @@ def wind_sums_by_hour(paths: DataPaths, end: datetime) -> pl.DataFrame:
 
 def local_months(times: pl.Series) -> tuple[np.ndarray, list[str]]:
     """Local month index ``[T]`` (from 0) of end-labelled hours, and month labels."""
-    months = (times - HOUR).dt.convert_time_zone(ONS_TIME_ZONE).dt.strftime("%Y-%m")
+    months = local_start(times).dt.strftime("%Y-%m")
     labels = sorted(months.unique().to_list())
     index = months.replace_strict({m: i for i, m in enumerate(labels)}).to_numpy()
     return index.astype(np.int64), labels
@@ -948,7 +948,7 @@ def run_details(
     ``limited_share``), ``ratio_mean`` (mean day ratio over the low days' span) and
     ``after_step`` (the run starts in a ramp-up window).
     """
-    dates = (data.times - HOUR).dt.convert_time_zone(ONS_TIME_ZONE).dt.date()
+    dates = local_start(data.times).dt.date()
     day_dates = dates.gather(np.r_[0, np.nonzero(np.diff(data.day))[0] + 1].tolist())
     out = []
     for j, first, last in runs.select("column", "first_day", "last_day").iter_rows():

@@ -43,9 +43,9 @@ from scripts.silver.target import (
 from scripts.silver.time import (
     HALF_HOUR,
     HOUR,
-    ONS_TIME_ZONE,
     TIME,
     Window,
+    local_start,
     local_to_utc,
     ons_interval_end,
 )
@@ -112,13 +112,7 @@ def month_labels(start: datetime, end: datetime) -> Window:
 
 def local_month(col: str = TIME) -> pl.Expr:
     """Local month (first day, a date) of the interval that ends at ``col``."""
-    return (
-        (pl.col(col) - HOUR)
-        .dt.convert_time_zone(ONS_TIME_ZONE)
-        .dt.truncate("1mo")
-        .dt.date()
-        .alias(MONTH)
-    )
+    return local_start(pl.col(col)).dt.truncate("1mo").dt.date().alias(MONTH)
 
 
 def plant_hours(detail: pl.LazyFrame, config: SilverConfig) -> pl.LazyFrame:

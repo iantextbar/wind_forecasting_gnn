@@ -30,8 +30,7 @@ from scripts.gold.store import (
     GoldStore,
     GoldWriter,
 )
-from scripts.silver.build import META_FILENAME as SILVER_META_FILENAME
-from scripts.silver.build import LayerReader, Reader
+from scripts.silver.build import LayerReader, Reader, input_metadata
 from scripts.silver.config import SilverConfig
 from scripts.silver.splits import SPLITS
 from scripts.silver.time import hour_grid, local_to_utc, study_window
@@ -171,8 +170,9 @@ def silver_lineage(
     """Fingerprints of the silver ``tables``, and the download-time range of every
     raw source behind them, found by following their silver inputs.
 
-    Raises if a table was built from another version of a silver input than the
-    one on disk: its values would predate the download times recorded for them.
+    Raises if a table was built from another version of an input, silver or
+    bronze, than the one on disk: gold would keep the old values without saying so
+    (a rebuilt bronze, such as final ERA5 replacing the preliminary release).
     """
     fingerprints: dict[str, str] = {}
     downloads: dict[str, list[str]] = {}
@@ -184,19 +184,19 @@ def silver_lineage(
             continue
         seen.add(table)
 
-        meta = _silver_metadata(paths, table)
+        meta = _built_metadata(paths, f"silver/{table}")
         if table in tables:
             fingerprints[table] = meta["fingerprint"]
 
         for ref, entry in meta["inputs"].items():
+            if entry["fingerprint"] != _built_metadata(paths, ref)["fingerprint"]:
+                raise GoldBuildError(
+                    f"silver table {table!r} was built from an older {ref!r}; "
+                    "run `python -m scripts.silver` to rebuild it"
+                )
+
             layer, name = ref.split("/", 1)
             if layer == "silver":
-                current = _silver_metadata(paths, name)["fingerprint"]
-                if entry["fingerprint"] != current:
-                    raise GoldBuildError(
-                        f"silver table {table!r} was built from an older {name!r}; "
-                        "run `python -m scripts.silver` to rebuild it"
-                    )
                 pending.append(name)
             elif times := entry.get("raw_modified_utc"):
                 known = downloads.get(ref, times)
@@ -205,12 +205,12 @@ def silver_lineage(
     return dict(sorted(fingerprints.items())), dict(sorted(downloads.items()))
 
 
-def _silver_metadata(paths: DataPaths, table: str) -> dict:
-    meta_file = paths.silver / table / SILVER_META_FILENAME
-    if not meta_file.is_file():
-        raise GoldBuildError(f"silver table {table!r} has not been built")
+def _built_metadata(paths: DataPaths, ref: str) -> dict:
+    meta = input_metadata(paths, ref)
+    if meta is None:
+        raise GoldBuildError(f"{ref!r} has not been built")
 
-    return json.loads(meta_file.read_text())
+    return meta
 
 
 def code_hash() -> str:

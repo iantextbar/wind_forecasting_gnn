@@ -35,7 +35,7 @@ from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
 from scripts.eda.silver import hour_of_half_hour, pairwise_corr, scan, split_of
 from scripts.eda.spatial_decay import lagged
 from scripts.silver.nodes import GROUP, NODE
-from scripts.silver.time import HOUR, ONS_TIME_ZONE, TIME
+from scripts.silver.time import TIME, local_start
 from scripts.utils.paths import DataPaths
 
 logger = logging.getLogger(__name__)
@@ -369,7 +369,7 @@ def with_states(pairs: pl.DataFrame, nodes: pl.DataFrame) -> pl.DataFrame:
 def month_index(times: pl.Series) -> np.ndarray:
     """``[T]`` months since the first, by the local month of each interval's start
     (end-labelled UTC ``times``): the key of month-blocked folds."""
-    start = (times - HOUR).dt.convert_time_zone(ONS_TIME_ZONE)
+    start = local_start(times)
     months = (start.dt.year().cast(pl.Int64) * 12 + start.dt.month()).to_numpy()
     return months - months.min()
 

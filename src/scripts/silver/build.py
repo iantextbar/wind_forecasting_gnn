@@ -320,10 +320,7 @@ def input_fingerprints(table: SilverTable, paths: DataPaths) -> dict[str, dict]:
     """
     inputs = {}
     for ref in table.inputs:
-        layer, name = ref.split("/", 1)
-        directory = (paths.bronze if layer == BRONZE else paths.silver) / name
-        meta_file = BRONZE_META_FILENAME if layer == BRONZE else META_FILENAME
-        meta = _read_metadata(directory, meta_file)
+        meta = input_metadata(paths, ref)
         if meta is None:
             raise SilverBuildError(f"{table.name}: input {ref} has not been built")
 
@@ -337,6 +334,17 @@ def input_fingerprints(table: SilverTable, paths: DataPaths) -> dict[str, dict]:
         inputs[ref] = entry
 
     return inputs
+
+
+def input_metadata(paths: DataPaths, ref: str) -> dict | None:
+    """Metadata of an input, ``"bronze/<source>"`` or ``"silver/<table>"``; None
+    if it has not been built.
+    """
+    layer, name = ref.split("/", 1)
+    if layer == BRONZE:
+        return _read_metadata(paths.bronze / name, BRONZE_META_FILENAME)
+
+    return _read_metadata(paths.silver / name)
 
 
 def code_hash() -> str:
