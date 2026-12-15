@@ -133,9 +133,9 @@ class GoldStore:                       # numpy + polars only, no torch
     verify() -> None                   # checksums, e.g. after copying to a server
 ```
 
-**`_gold_meta.json`:** format version; build fingerprint (silver fingerprints, registry, code hash); **`content_hash`** over all array checksums; split index ranges; per array its named axes, shape, dtype, unit, role, description, missing count and SHA-256; git commit; raw download-time ranges carried from silver.
+**`_gold_meta.json`:** format version; build fingerprint (silver fingerprints, registry, code hash); **`content_hash`** over the axis labels, all array checksums and the split index ranges (non-overlapping, in time order); per array its named axes, shape, dtype, unit, role, description, missing count and SHA-256; git commit; raw download-time ranges carried from silver.
 
-Training runs record `content_hash`, not the build fingerprint: it changes only when the data does, so a comment edit does not invalidate checkpoints (D-015).
+Training runs record `content_hash`, not the build fingerprint: it changes only when the data or the splits do, so a comment edit does not invalidate checkpoints (D-015).
 
 ### Rules the later loader must follow
 1. Fit scalers on finite values of the run's training range, scale, then fill 0.
