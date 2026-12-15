@@ -1,0 +1,6 @@
+# Tuning (D-021): fit on train, select and score on validation.
+mode: tune
+allow_test: false
+fit_last_hours: null
+seed: 0
+deterministic: false

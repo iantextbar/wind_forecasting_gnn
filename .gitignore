@@ -35,3 +35,7 @@ src/docs/personal/
 
 # Personal overrides of the shared Claude settings (.claude/settings.json stays committed).
 .claude/settings.local.json
+
+# Model runs (WIND_GNN_RUN_ROOT defaults here) and W&B offline files.
+src/runs/
+wandb/

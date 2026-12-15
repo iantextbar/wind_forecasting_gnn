@@ -1,0 +1,6 @@
+# Dev mode (D-012): fit on the last train year, select and score on validation.
+mode: dev
+allow_test: false
+fit_last_hours: 8760
+seed: 0
+deterministic: false

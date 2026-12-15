@@ -1,0 +1,7 @@
+# Final runs (D-021, D-027): refit on train + validation, score on test. The test
+# set stays locked until allow_test is set on the command line, deliberately.
+mode: final
+allow_test: false
+fit_last_hours: null
+seed: 0
+deterministic: false

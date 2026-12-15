@@ -1,0 +1,4 @@
+# @package decay
+# Every edge weighs 1. Decays sit at the root key `decay`, next to `edges`, so
+# each is built from its own node: edges/decay=<name> picks one.
+_target_: scripts.edges.base.NoDecay
