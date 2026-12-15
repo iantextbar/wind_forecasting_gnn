@@ -88,6 +88,22 @@ def test_reads_wind_is_declared(context):
         assert not type(builder(name, context, wind_features=True)).reads_wind
 
 
+@pytest.mark.parametrize("wind_features", [False, True])
+@pytest.mark.parametrize("name", BUILDERS[1:])
+def test_a_builder_reads_wind_if_its_edges_or_its_features_do(
+    context, name, wind_features
+):
+    made = builder(name, context, wind_features=wind_features)
+    edges_follow_the_wind = name not in FIXED
+
+    assert made.reads_wind == (edges_follow_the_wind or wind_features)
+    if made.reads_wind:
+        # `hourly_hard` without wind features is the case to watch: accepted
+        # here, it would give a baseline a graph of self-loops only.
+        with pytest.raises(ValueError, match="reads the hourly wind"):
+            dense_weights(made, None, context)
+
+
 # --- direction -----------------------------------------------------------------
 
 
