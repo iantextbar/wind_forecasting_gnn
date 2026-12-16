@@ -13,7 +13,7 @@
   those k-nearest graphs, both regions together;
 - per builder, at B = 32 train origins and T' = 1 and L: edges, edges per graph,
   and the edge list's memory (index + features). Samples are built one at a time
-  and summed, so ``full`` per hour (about 124M edges, over 2 GB) is counted
+  and summed, so ``full`` per hour (about 105M edges, over 2 GB) is counted
   without being held; edges per sample do not depend on the rest of the batch.
 
 Reads gold only (through ``GoldView``) and the builders' committed YAMLs.

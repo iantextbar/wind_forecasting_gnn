@@ -3,6 +3,5 @@
 _target_: scripts.edges.decay.DistanceKernel
 # DCRNN's rule, σ = std of the distances, over the edges of the per-region
 # k-nearest graphs, both regions together (python -m
-# scripts.edges.builders.measure at aad42f3, gold 9d41d2c7ea30). Separately the
-# regions give 97 km (Nordeste) and 137 km (Sul).
-sigma_km: 98.0
+# scripts.edges.builders.measure at 7b22d04, all train hours, gold 9d41d2c7ea30).
+sigma_km: 101.0

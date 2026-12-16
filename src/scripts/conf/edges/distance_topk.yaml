@@ -2,10 +2,10 @@
 _target_: scripts.edges.builders.DistanceTopK
 # One k per region, matched to the mean in-degree of hourly_hard's graph of that
 # region, so steps 2 and 5 give each node about as many neighbours (D-025).
-# The cross-region sensitivity run takes one k: edges.per_region=false edges.k=22.
+# The cross-region sensitivity run takes one k: edges.per_region=false edges.k=24.
 k:
-  Nordeste: 21
-  Sul: 4
+  Nordeste: 22
+  Sul: 3
 per_hour: false
 # Each region's graph is built on its own, with no edge between regions
 # (notebook 16). false links any two nodes, for the sensitivity run.

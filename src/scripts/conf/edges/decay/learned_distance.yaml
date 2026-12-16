@@ -3,5 +3,5 @@
 _target_: scripts.edges.decay.LearnedDistance
 # Starts at the fixed kernel (distance_kernel.yaml), so step 3 differs from step 2
 # only by learning ℓ and p.
-ell_km: 98.0
+ell_km: 101.0
 p: 2.0
