@@ -8,7 +8,15 @@ Phases from data to paper. Each phase has a target window, a status and exit cri
 - **Weather and other features** are prepared in every data phase (1–5) alongside the ONS data. Node features are not all decided yet.
 
 ## Current position
-*Updated 2026-12-15.*
+*Updated 2026-12-16.*
+
+**M1 (foundation) and M2 (loader) are done** (phase 5, [MODEL_PLAN.md](MODEL_PLAN.md): status table and exit-criteria reports): the foundation (PR #13) and the loader with its capacity history (PRs #16 and #17, post-merge review fixes included). On `model`, `uv run pytest` gives 650 passed, with the real gold. Through the loader, persistence reproduces gold's score within 1e-5, full gold takes 382 MB on the device and a dev epoch takes 0.4 s on CPU. **Next: the rest of wave 1**, M4 (training engine) and M5 + M7 (evaluation, fitted baselines), then waves 2 and 3. M3 (`model-edges`) is already open and merges `model` before its PR.
+
+**Process (2026-12-16):** PRs of the modelling stage go into `model`, not `main`; PRs #16 and #17 went into `main` by mistake, and `model` was brought up to date with it. `model` reaches `main` after M11, on the user's go.
+
+**Schedule:** unchanged: the component waves Dec 16–21, integration Dec 22–23, phase 6 runs from about Dec 23. M1 finished a day early (Dec 15) and M2 on the first day of its wave (Dec 16).
+
+*Previous update (2026-12-15):*
 
 **Gold is merged into `main` (PR #12), and the plan for the rest of phase 5 is approved:** [MODEL_PLAN.md](MODEL_PLAN.md) (D-041) on branch `model`. It covers the loader, edge builders and decays, training loop, evaluation, Hydra and W&B runs on both machines, every baseline (five fitted, MLP, LSTM, Graph WaveNet, MTGNN, AGCRN, DCRNN) and a v0 of the proposed model, with a global definition of success (S1–S13) and exit criteria per component. **Next: M1 (foundation) on `model-foundation`**, then the components in three waves of 2–3 parallel worktree sessions.
 

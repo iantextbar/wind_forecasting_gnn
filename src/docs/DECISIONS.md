@@ -176,7 +176,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - 2026-12-07: **input shares count published members only** (decided by the user). Counting a member as expected until its last row told the inputs whether a silent member comes back. Now `share_present` and `limited_share` divide by the capacity of the members with a row at that hour (`members_published`); a D-032 mask still lowers the share (216,352 node-hours), a member with no row does not. Rejected: counting members, because reorganizations change counts with nothing missing (49 members stop while their group continues, in 17 groups); counting members from their first row on, because retired members would stay expected (1.06M member-hours); a timeout after the last row, because it would wrongly lower the share for K hours after each of those 49 stops to catch two gaps. Cost, to state in the paper: a silent member is not signalled in the inputs (`CJU_BACLA` 144 h, `CJU_CEESTI` 24 h). Targets keep the span rule, so neither is scored during a gap. Input shares below 1 fall from 4.55% to 4.45% of active train group-hours; targets are unchanged.
 
 ### D-039 Target scale and capacity history
-`Open` (target scale) · `Decided` (capacity history) · 2026-12-11
+`Open` (target scale) · `Decided` (capacity history, and its form on 2026-12-15) · 2026-12-11
 - **Question (from the professor):** forecast output in MW, normalized like any network input, with capacity history or a moving average as inputs, instead of the capacity factor (CF)?
 - **Capacity history as an input** (decided by the user): every model gets it, known up to the origin. It lets a model discount the ramp-up sag (D-032). Its form is open (e.g. capacity relative to the node's train mean, share added in the last weeks): gold stores capacity in MW and the loader derives the features.
 - **Target scale** (recommended, not decided): keep CF, z-scored per node on the run's training range. Metrics stay in CF (D-022).
@@ -417,6 +417,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - Dense masks for the proposed model (the previous D-006); `@hydra.main` (CLAUDE.md); central registries; edges stored on disk (D-004).
 - **Trade-off:** two graph formats (edge lists and dense matrices), bridged by `Edges.to_dense()` and `dense_weights()`.
 - **Revisit if:** M10's measured memory shows the edge list gives no gain at T' = 1 and per-hour propagation is dropped.
+- 2026-12-16: **M1 and M2 are built and merged** (MODEL_PLAN's status table and reports). The input channels are groups behind one interface (`loader/features.py`): a new variant is a new class there, with no branch in the device code. **PRs of this stage go into `model`, not `main`** (#16 and #17 went into `main` by mistake; `model` was brought up to date with it).
 
 
 ## Experiments and infrastructure
