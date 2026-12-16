@@ -197,6 +197,10 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **No origin is dropped for it:** it is computed once over gold's whole axis from each node's first published capacity, using hours ≤ t only; a late node reads 0 until it publishes. A full trailing window would have cost the first W hours of train in tune and final runs, and late nodes more. Rejected: a moving std, which is 0 over most windows, like the z-score above.
   - The raw `inputs/capacity_mw` channel stays, scaled relative to the fit mean.
   - **Open:** the half-lives are read off the table, not fitted (config values, tune later); the raw channel could be dropped in an ablation; how many groups have a history too short for the averages is not measured (the history-length channel stands in). Code: branch `model-capacity`, stacked on `model-loader`; plan: `MODEL_PLAN.md` (M2).
+- 2026-12-16: **fixes from the post-merge review of the loader** (branch `loader-review-fixes`):
+  - With the MW scale, a short-history group borrows its region's target statistics in CF and applies them at its own capacity. Pooled in MW, a neutral forecast was CF 0.73 for a 112 MW group and 0.15 for a 549 MW one. A target at an origin before the group's first capacity is masked, unless its statistics are in CF, where the capacity cancels.
+  - A group with a capacity in gold's first 24 h is settled: history length 1. On real gold 115 groups publish at hour 0 and the next at hour 1,320.
+  - The history reads the highest capacity of the last 31 days (`data.capacity_history_dip_hours`), so a dip and its recovery are not new capacity; a drop that lasts is seen a month late. The MW conversion still uses the published capacity. Rejected: carrying a silent member's capacity forward. Gold has one silent-member episode (`BA4ECLA`, 144 h), an ONS id merge where the published sum is already right and carrying would double count 327 MW.
 
 ### D-040 Gold layout and build
 `Decided` · 2026-12-14

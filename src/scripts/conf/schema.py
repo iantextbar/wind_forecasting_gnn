@@ -41,6 +41,7 @@ class DataConfig:
     inputs: list[str] = MISSING
     target_scale: str = MISSING
     capacity_history_half_lives_hours: list[int] = MISSING
+    capacity_history_dip_hours: int = MISSING
     era5_lag_hours: int = MISSING
     weather_features: bool = MISSING
     local_hour_feature: bool = MISSING

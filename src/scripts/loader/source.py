@@ -83,6 +83,7 @@ class GoldSource:
             scale,
             mean=torch.as_tensor(scale.mean, device=device),
             std=torch.as_tensor(scale.std, device=device),
+            fallback=torch.as_tensor(scale.fallback, device=device),
         )
 
         return cls(
@@ -130,6 +131,10 @@ class GoldSource:
         # A copy: batch.origin must not share memory with the caller's array.
         indices = torch.tensor(np.asarray(origins), dtype=torch.long)
         self._check_origins(indices)
+        # split() of an empty tensor is one empty chunk, and a masked mean over
+        # a batch of no samples is NaN.
+        if not len(indices):
+            return
         if shuffle:
             indices = indices[torch.randperm(len(indices), generator=generator)]
 
@@ -149,7 +154,8 @@ class GoldSource:
         targets = origin[:, None] + self._targets  # [B, H]
         gold = self.gold
 
-        y_mask = gold.target_mask[targets]
+        defined = self.scale.defined(gold.capacity_published[origin])  # [B, N]
+        y_mask = gold.target_mask[targets] & defined[:, None, :]
         y = self.scale.to_model(gold.target[targets], gold.capacity[origin])
 
         return Batch(

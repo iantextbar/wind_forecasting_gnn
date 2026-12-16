@@ -72,6 +72,7 @@ def data_config(stats_config) -> DataConfig:
         inputs=list(INPUTS),
         target_scale="cf_node_z",
         capacity_history_half_lives_hours=list(HALF_LIVES),
+        capacity_history_dip_hours=1,
         era5_lag_hours=0,
         weather_features=False,
         local_hour_feature=False,
