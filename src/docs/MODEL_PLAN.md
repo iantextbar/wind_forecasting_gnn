@@ -6,7 +6,7 @@
 |---|---|---|
 | M0 decisions | `model` | `Done` 2026-12-15 |
 | M1 foundation | `model-foundation` | `Done` 2026-12-15 (PR #13) |
-| M2 loader | `model-loader` | `Built` 2026-12-15 (497b911, afffdc8), awaiting review and merge; capacity-history follow-up on `model-capacity` (see M2) |
+| M2 loader | `model-loader` | `Done` 2026-12-16: merged into `main` with the capacity-history follow-up (PR #16); post-merge review fixes on `loader-review-fixes` (D-039) |
 | M3 edge builders and decays | `model-edges` | `Not started` |
 | M4 training engine | `model-train` | `Not started` |
 | M5 evaluation, M7 fitted baselines | `model-eval` | `Not started` |

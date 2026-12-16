@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from scripts.loader.ranges import TRAINING_TARGET
 from scripts.loader.stats import ChannelStats, FitStats, channel_stats, fit_stats
 from scripts.loader.transforms import TargetScale, target_scale
 from scripts.loader.view import GoldView
@@ -26,6 +27,27 @@ logger = logging.getLogger(__name__)
 
 REGION = "region"
 CAPACITY = "inputs/capacity_mw"
+INPUT_ROLE = "inputs/"
+
+
+def check_roles(cfg: DataConfig) -> None:
+    """Raise unless ``cfg`` reads only input channels as inputs and the training
+    target as the target.
+
+    Inputs are read as they are at each hour, so a ``weather/`` key here would
+    skip the ERA5 lag (D-023) and a ``targets/`` key would bring a target's
+    look-ahead filters into ``x``; the main score target must not be fitted on
+    or trained on at all (D-022).
+    """
+    if bad := [key for key in cfg.inputs if not key.startswith(INPUT_ROLE)]:
+        raise ValueError(
+            f"data.inputs takes only {INPUT_ROLE} channels, not {bad}; ERA5 wind "
+            "is turned on with data.weather_features"
+        )
+    if cfg.stats.target != TRAINING_TARGET:
+        raise ValueError(
+            f"data.stats.target must be {TRAINING_TARGET}, not {cfg.stats.target}"
+        )
 
 
 @dataclass(frozen=True)
@@ -36,7 +58,7 @@ class LoaderFit:
         stats: input scalers, climatology, prevailing directions, fit hours.
         scale: the target scale's class (``data.target_scale``).
         target: per-node statistics of ``scale.series`` over the fit range, in
-            its unit (CF or MW).
+            its unit (CF or MW); in CF where ``target.fallback``.
         capacity_mw: ``[N]`` float32, mean capacity over the fit range (MW),
             regional where the history is short: the capacity assumed for a
             node at origins before it first published one.
@@ -49,22 +71,27 @@ class LoaderFit:
 
     def target_scale(self) -> TargetScale:
         """The fitted target scale, with numpy ``[N]`` mean and std."""
-        return self.scale(mean=self.target.mean, std=self.target.std)
+        return self.scale(
+            mean=self.target.mean, std=self.target.std, fallback=self.target.fallback
+        )
 
 
 def fit_loader(view: GoldView, fit: slice, cfg: DataConfig) -> LoaderFit:
     """Fit the loader of a run on ``fit``; reads nothing outside it.
 
     Args:
-        cfg: the ``data`` config: ``stats``, ``target_scale``.
+        cfg: the ``data`` config: ``inputs``, ``stats``, ``target_scale``.
     """
+    check_roles(cfg)
     stats = fit_stats(view, fit, cfg.stats)
     scale = target_scale(cfg.target_scale)
     regions = view.nodes[REGION].to_numpy()
 
     capacity = view.array(CAPACITY)[fit]
-    target = channel_stats(
-        scale.series(view.array(cfg.stats.target)[fit], capacity), regions, cfg.stats
+    target = scale.fit(
+        view.array(cfg.stats.target)[fit],
+        capacity,
+        lambda series: channel_stats(series, regions, cfg.stats),
     )
     capacity_mw = channel_stats(capacity, regions, cfg.stats).mean
 

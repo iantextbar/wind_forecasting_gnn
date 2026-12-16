@@ -20,17 +20,9 @@ import torch
 from torch import Tensor
 
 from scripts.loader.calendar import ENCODING_NAMES, encodings
-from scripts.loader.fit import CAPACITY, LoaderFit
-from scripts.loader.transforms import (
-    LOCAL_HOUR_NAMES,
-    WIND_KEYS,
-    capacity_history,
-    capacity_history_names,
-    capacity_known,
-    lagged,
-    local_hour_channels,
-    scale_input,
-)
+from scripts.loader.features import FeatureSource, feature_groups
+from scripts.loader.fit import CAPACITY, LoaderFit, check_roles
+from scripts.loader.transforms import WIND_KEYS, capacity_known, lagged
 from scripts.loader.view import GoldView
 
 if TYPE_CHECKING:
@@ -42,18 +34,8 @@ EXISTS = "inputs/exists"
 
 
 def feature_names(cfg: DataConfig) -> tuple[str, ...]:
-    """The F channels of ``Batch.x``, in order: ``data.inputs``, the capacity
-    history (``capacity_history_half_lives_hours``, D-039), then ERA5 u, v with
-    ``weather_features`` and the local hour with ``local_hour_feature`` (the
-    D-026 control; off by default, D-018)."""
-    names = [
-        *cfg.inputs,
-        *capacity_history_names(cfg.capacity_history_half_lives_hours),
-    ]
-    if cfg.weather_features:
-        names += WIND_KEYS
-    if cfg.local_hour_feature:
-        names += LOCAL_HOUR_NAMES
+    """The F channels of ``Batch.x``, in order (``loader.features``)."""
+    names = [name for group in feature_groups(cfg) for name in group.names]
     if repeated := sorted({n for n in names if names.count(n) > 1}):
         raise ValueError(f"input channels listed twice: {repeated}")
 
@@ -76,6 +58,8 @@ class DeviceGold:
         target_mask: ``[T, N]`` bool, True where ``target`` is a real value.
         capacity: ``[T, N]`` float32, capacity known at each hour (MW):
             ``transforms.capacity_known``.
+        capacity_published: ``[T, N]`` bool, the node has published a capacity by
+            that hour; before that, ``capacity`` is the fitted assumption.
         feature_names: the F input channels.
         calendar_names: the C calendar encodings.
     """
@@ -87,6 +71,7 @@ class DeviceGold:
     target: Tensor
     target_mask: Tensor
     capacity: Tensor
+    capacity_published: Tensor
     feature_names: tuple[str, ...]
     calendar_names: tuple[str, ...]
 
@@ -117,6 +102,7 @@ def to_device(
             ``era5_lag_hours``, ``weather_features``, ``local_hour_feature``,
             ``stats.target``.
     """
+    check_roles(cfg)
     if fitted.stats.node_ids != view.node_ids:
         raise ValueError("the loader was fitted on another node set than the view")
     names = feature_names(cfg)
@@ -125,31 +111,15 @@ def to_device(
         [lagged(view.array(key), cfg.era5_lag_hours) for key in WIND_KEYS], axis=-1
     )
 
-    columns = [scale_input(view.array(key), channels.get(key)) for key in cfg.inputs]
-    # Already unit-free (a ratio, a share): not scaled again.
-    history = capacity_history(
-        view.array(CAPACITY), cfg.capacity_history_half_lives_hours
+    source = FeatureSource(view=view, channels=channels, wind=wind)
+    x = np.stack(
+        [c for group in feature_groups(cfg) for c in group.columns(source)], axis=-1
     )
-    columns += [history[..., k] for k in range(history.shape[-1])]
-    if cfg.weather_features:
-        columns += [
-            scale_input(wind[..., k], channels.get(key))
-            for k, key in enumerate(WIND_KEYS)
-        ]
-    if cfg.local_hour_feature:
-        # The same hour at every node: calendar keys are Brasília legal time
-        # (D-030), as in loader.calendar.
-        hours = local_hour_channels(view.time)
-        shape = (len(view.time), len(view.node_ids))
-        columns += [
-            np.broadcast_to(hours[:, k, None], shape)
-            for k in range(len(LOCAL_HOUR_NAMES))
-        ]
-    x = np.stack(columns, axis=-1)
 
     target = view.array(cfg.stats.target)
     target_mask = np.isfinite(target)
     capacity = capacity_known(view.array(CAPACITY), fitted.capacity_mw)
+    published = np.logical_or.accumulate(np.isfinite(view.array(CAPACITY)), axis=0)
 
     def tensor(array: np.ndarray, dtype: torch.dtype) -> Tensor:
         # On the CPU a tensor shares its array's memory: the view's arrays are
@@ -166,6 +136,7 @@ def to_device(
         target=tensor(np.where(target_mask, target, 0.0), torch.float32),
         target_mask=tensor(target_mask, torch.bool),
         capacity=tensor(capacity, torch.float32),
+        capacity_published=tensor(published, torch.bool),
         feature_names=names,
         calendar_names=ENCODING_NAMES,
     )

@@ -83,8 +83,12 @@ def test_a_late_node_has_no_history_until_it_publishes():
 
 
 def test_history_length_saturates_after_settled_half_lives():
-    history = capacity_history(np.full((900, 1), 10.0), [24, 48])
-    length = history[:, 0, -1]
+    first = 100
+    capacity = np.full((900, 1), 10.0)
+    capacity[:first] = np.nan
+
+    history = capacity_history(capacity, [24, 48])
+    length = history[first:, 0, -1]
     settled = SETTLED_HALF_LIVES * 48
 
     assert length[0] == 0

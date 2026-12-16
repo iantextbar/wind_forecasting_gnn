@@ -38,7 +38,8 @@ class Batch:
             (``loader.calendar``).
         y: ``[B, H, N]`` float, training target at T + 1 … T + H in the model's
             target scale; 0 where missing.
-        y_mask: ``[B, H, N]`` bool, True where ``y`` is a real value.
+        y_mask: ``[B, H, N]`` bool, True where ``y`` is a real value that the
+            target scale can express at this origin.
     """
 
     origin: Tensor
