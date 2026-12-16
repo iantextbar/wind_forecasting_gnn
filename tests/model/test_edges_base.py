@@ -253,7 +253,7 @@ def test_batch_check(context):
 def test_module_docstring_states_why_edge_lists():
     doc = inspect.getdoc(edges_base)
 
-    for fact in ("12.7%", "10.9%", "1,127 train hours", "MODEL_PLAN §A.1", "dense"):
+    for fact in ("13.9%", "11.3%", "27,048 train hours", "MODEL_PLAN §A.1", "dense"):
         assert fact in doc
 
 

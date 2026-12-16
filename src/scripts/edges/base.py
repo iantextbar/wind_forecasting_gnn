@@ -15,16 +15,16 @@ edge list wins when three conditions hold together:
 3. the graph differs per sample and per hour, so nothing is shared across a batch.
 
 The proposed model meets all three. (1) The wind makes it sparse: measured on gold
-over 1,127 train hours (one per day; MODEL_PLAN §A.1, D-006), the hourly ERA5 hard
-mask links a median 12.7% of node pairs (10th–90th percentile 10.7–19.9%), about
-22 incoming edges per node, and the fixed prevailing-direction graph 10.9%. M3
-re-measures both on gold, and §A.1 is corrected if they differ. (2) GATv2-style
+over all 27,048 train hours (MODEL_PLAN §A.1, D-006), the hourly ERA5 hard mask links
+a median 13.9% of node pairs (10th–90th percentile 10.9–23.2%), about 24 incoming
+edges per node, and the fixed prevailing-direction graph 11.3%. (2) GATv2-style
 attention builds a vector per edge from both nodes and the edge's features. (3) The
 edges follow each origin's, or each input hour's, wind. The decay keeps this
 sparsity: it weighs the edges that exist and adds none. Estimated activation
-memory per attention layer (B = 32, N = 152, 4 heads × 64 channels, bf16, 12.7%
-density): ~0.4 GB dense against ~0.05 GB as an edge list at T' = 1, and ~64 GB
-(infeasible) against ~8 GB at T' = 168. M10 measures it and replaces the estimate.
+memory per attention layer (B = 32, N = 152, 4 heads × 64 channels, bf16, computed
+at a 12.7% density): ~0.4 GB dense against ~0.05 GB as an edge list at T' = 1, and
+~64 GB (infeasible) against ~8 GB at T' = 168. M10 measures it and replaces the
+estimate.
 
 The GNN baselines meet none of the three: their learned adjacencies are positive on
 every pair (nothing to skip), each pair carries one scalar, and one ``[N, N]``

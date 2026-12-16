@@ -10,7 +10,7 @@ Phases from data to paper. Each phase has a target window, a status and exit cri
 ## Current position
 *Updated 2026-12-16.*
 
-**M1 (foundation) and M2 (loader) are done** (phase 5, [MODEL_PLAN.md](MODEL_PLAN.md): status table and exit-criteria reports): the foundation (PR #13) and the loader with its capacity history (PRs #16 and #17, post-merge review fixes included). On `model`, `uv run pytest` gives 650 passed, with the real gold. Through the loader, persistence reproduces gold's score within 1e-5, full gold takes 382 MB on the device and a dev epoch takes 0.4 s on CPU. **Next: the rest of wave 1**, M4 (training engine) and M5 + M7 (evaluation, fitted baselines), then waves 2 and 3. M3 (`model-edges`) is already open and merges `model` before its PR.
+**M1 (foundation), M2 (loader) and M3 (edge builders and decays, PR #18) are done** (phase 5, [MODEL_PLAN.md](MODEL_PLAN.md): status table and exit-criteria reports): the foundation (PR #13) and the loader with its capacity history (PRs #16 and #17, post-merge review fixes included). On `model`, `uv run pytest` gives 650 passed, with the real gold. Through the loader, persistence reproduces gold's score within 1e-5, full gold takes 382 MB on the device and a dev epoch takes 0.4 s on CPU. **Next: the rest of wave 1**, M4 (training engine) and M5 + M7 (evaluation, fitted baselines), then the rest of waves 2 and 3.
 
 **Process (2026-12-16):** PRs of the modelling stage go into `model`, not `main`; PRs #16 and #17 went into `main` by mistake, and `model` was brought up to date with it. `model` reaches `main` after M11, on the user's go.
 

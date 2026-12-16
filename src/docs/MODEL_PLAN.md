@@ -7,7 +7,7 @@
 | M0 decisions | `model` | `Done` 2026-12-15 |
 | M1 foundation | `model-foundation` | `Done` 2026-12-15 (PR #13) |
 | M2 loader | `model-loader` | `Done` 2026-12-16 (PRs #16, #17, merged into `main` by mistake; `model` brought up to date with `main` the same day) |
-| M3 edge builders and decays | `model-edges` | `Not started` |
+| M3 edge builders and decays | `model-edges` | `Done` 2026-12-16 (PR #18) |
 | M4 training engine | `model-train` | `Not started` |
 | M5 evaluation, M7 fitted baselines | `model-eval` | `Not started` |
 | M6 runs: Hydra, W&B, environments | `model-runs` | `Not started` |
@@ -27,6 +27,15 @@
   - *Edges:* `check_edges` rejects a missing self-loop, `to_dense()` round-trips the hand-made 2 × 2 mask, and the flat order g·N + n matches `flatten_nodes` (`test_edges_base.py`). The module docstring of `edges/base.py` states §A.1 with the measured densities (a test checks it).
   - *Config:* `compose(["model=…"])` validates; unknown keys and a missing model fail clearly (`test_conf.py`).
   - *Code review* fixed three findings (33e7a9a). Later components must follow the rules they set: M6 builds `edges` and `decay` only for a model that takes them (`scripts.conf.takes`, the rule `validate` uses); an M9 baseline with a learned decay calls `dense_weights` in `forward`, not once in `__init__`, since the matrix now carries the decay's gradient; an M3 builder that reads the wind declares `reads_wind = True` in its class body.
+- **M3 edge builders and decays** (2026-12-16, PR #18; `uv run pytest` on the merged tree: 861 passed, 1 skipped by design, real gold included). Every exit criterion of §E is met:
+  - *Edge lists, direction, separation:* every builder × option passes `check_edges`, features exist only for edges that are on, and the hourly mask is decided in chunks. The direction, calm/NaN, origin-slice and `wind_features=false` criteria each have a test (`tests/edges/test_builders.py`).
+  - *Decays:* `none`, `distance_kernel`, `learned_distance` and a test-only toy wind decay pass `tests/edges/decay_contract.py`. The one skip is the "reads no wind" check on the toy, which declares a wind feature.
+  - *Real gold* (9d41d2c7ea30, `python -m scripts.edges.builders.measure` at 7b22d04, all 27,048 train hours): `hourly_hard` links a median **13.9%** of pairs (p10–p90 10.9–23.2%), mean in-degree 23.7. The 12.7% of the exit criterion reproduced, but it was measured at one hour of the day (04:00 UTC) and the graph's size has a daily cycle. `prevailing` links 11.3% over all 152 groups and 10.9% over the 145 with a SIGEL direction. §A.1 is corrected.
+  - *Per region* (notebook 16, D-035): each region's graph is built on its own. `matched_k` gives k = 22 (Nordeste) and 3 (Sul), and the kernel width is 101 km. `edges.per_region=false` (with `edges.k=24` for `distance_topk`) is the cross-region sensitivity run.
+  - *Cost at B = 32, N = 152* (index + features): at T' = 1, at most 17 MiB (`full`); at T' = 168, `hourly_hard` 17.2M edges and 722 MiB, `distance_topk` 17.5M edges and 466 MiB, `full` 105M edges and 2.7 GiB.
+  - *Code review* found six things. Four fixed before the merge: `cross_km` on calm or missing wind, the one-hour sample behind k and the kernel width, unstable distance ties, a duplicated test helper. **The other two are for M6:**
+    - call `check_pairing(builder, decay)` where the run builds them or in config validation (today a wind decay without wind features fails only at the first batch), and build edges as `instantiate(cfg.edges, _partial_=True)(context)` (a plain `instantiate` turns `StaticContext` into a DictConfig);
+    - give the dev subset its own `distance_topk` k: it has 20 Northeast nodes, so the committed k = 22 makes step 2 fully connected there.
 
 ## Context
 Gold is finished and merged into `main` (PR #12, [GOLD_PLAN.md](GOLD_PLAN.md), D-040). What remains of ROADMAP phase 5 is the loader, edge builders, training loop, masked evaluation, dev mode, run logging and skipping, and an end-to-end smoke test. Phases 6 (baselines) and 7 (proposed model) then need the model code.
@@ -83,15 +92,17 @@ The edge list wins when three conditions hold together:
 3. the graph differs per sample and per hour, so nothing can be shared across a batch.
 
 **The proposed model meets all three:**
-1. **Sparse because of the wind.** Measured on gold over 1,127 train hours (one per day):
-   - the hourly ERA5 hard mask links a median **12.7%** of node pairs (10th–90th percentile 10.7–19.9%), about **22 incoming edges per node**;
-   - the fixed-direction graph links 10.9%.
+1. **Sparse because of the wind.** Measured on gold over all 27,048 train hours, as shares of all ordered pairs of the 152 nodes (M3, 2026-12-16):
+   - the hourly ERA5 hard mask links a median **13.9%** of node pairs (10th–90th percentile 10.9–23.2%), about **24 incoming edges per node** on average;
+   - the fixed-direction graph links 11.3% (10.9% among the 145 groups with a SIGEL direction).
+
+   Runs build each region's graph on its own (D-035), which drops the pairs between regions from these counts.
 2. **A vector per edge.** GATv2-style attention builds one from both nodes and the edge's features.
 3. **Different per sample and hour.** The edges follow each origin's, or each input hour's, wind.
 
 The learned decay keeps this sparsity: it weighs the edges that exist; it does not add any (§A.2).
 
-Estimated activation memory per attention layer (B = 32, N = 152, 4 heads × 64 channels, bf16, 12.7% density):
+Estimated activation memory per attention layer (B = 32, N = 152, 4 heads × 64 channels, bf16, computed at a 12.7% density):
 
 | Graph | Dense | Edge list |
 |---|---|---|
@@ -106,7 +117,7 @@ Estimated activation memory per attention layer (B = 32, N = 152, 4 heads × 64 
 Rewriting the baselines onto edge lists would also move them away from their official code (D-017).
 
 **Limits:**
-- Only the decay's **fully connected ablation** has nothing to skip. It is affordable at the origin (739k edges per batch). Per hour (124M edges) it needs dot-product attention or a cut-off on the decay; that is phase 7's choice.
+- Only the decay's **fully connected ablation** has nothing to skip. It is affordable at the origin (624k edges per batch, each region on its own). Per hour (105M edges) it needs dot-product attention or a cut-off on the decay; that is phase 7's choice.
 - The table is an estimate from tensor sizes. M10 measures it, and the measured numbers replace it.
 
 ### A.2 Edge builder and decay: two separate choices
