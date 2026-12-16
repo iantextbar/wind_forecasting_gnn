@@ -268,7 +268,9 @@ def lead_table(
     (x the first of ``leaders``: positive lags are x leading). Columns: ``leader``,
     ``lead_h``, ``r``, ``null_lo`` / ``null_hi`` (central ``level`` interval of the
     null at that lead), ``p_value`` (two-sided: share of shifts with |r| at least the
-    observed, counting the observed alignment as one of them).
+    observed, counting the observed alignment as one of them). A lead with no
+    observed correlation has no p-value, and one with no finite shift has neither
+    p-value nor interval (NaN).
     """
     tail = (1 - level) / 2
     rows = []
@@ -277,15 +279,21 @@ def lead_table(
             k = max_lag + sign * lead
             obs, nul = observed[k], null[:, k]
             nul = nul[np.isfinite(nul)]
+            lo, hi, p_value = np.nan, np.nan, np.nan
+            if nul.size:
+                lo, hi = np.quantile(nul, [tail, 1 - tail])
+                # |nul| >= |NaN| is never true, which would give the smallest p.
+                if np.isfinite(obs):
+                    exceed = int((np.abs(nul) >= abs(obs)).sum())
+                    p_value = (1 + exceed) / (1 + nul.size)
             rows.append(
                 {
                     "leader": leader,
                     "lead_h": lead,
                     "r": float(obs),
-                    "null_lo": float(np.quantile(nul, tail)),
-                    "null_hi": float(np.quantile(nul, 1 - tail)),
-                    "p_value": (1 + int((np.abs(nul) >= abs(obs)).sum()))
-                    / (1 + nul.size),
+                    "null_lo": float(lo),
+                    "null_hi": float(hi),
+                    "p_value": float(p_value),
                 }
             )
 
@@ -472,7 +480,10 @@ def fit_ridge_cv(
             :, 0, :
         ]
 
-    values = np.zeros(horizons) if fixed_alpha is None else np.asarray(fixed_alpha)
+    # Without fixed columns their penalty is unused, and arrives as NaN from a model
+    # that had no sources (a target alone in its region); NaN matches no horizon.
+    has_fixed = fixed is not None and fixed.any() and fixed_alpha is not None
+    values = np.asarray(fixed_alpha) if has_fixed else np.zeros(horizons)
     chosen = np.full(horizons, np.nan)
     coef = np.zeros((total.xx.shape[0], horizons))
     for value in np.unique(values):

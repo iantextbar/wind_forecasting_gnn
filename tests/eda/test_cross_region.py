@@ -290,3 +290,39 @@ def test_shift_columns_keeps_hour_of_day_and_other_columns():
     np.testing.assert_array_equal(out[:, 1] % 24, x[:, 0] % 24)
     with pytest.raises(ValueError):
         cr.shift_columns(x, np.array([False, True]), 100)
+
+
+def test_nested_sweep_fits_a_target_that_is_alone_in_its_region():
+    # With no in-region source the in-region penalty is NaN; the cross block must
+    # still be fitted, and is then the same model as "cross alone".
+    x, _ = _sweep_data()
+    x = x[:, [0, 2]]
+
+    sums, _ = cr.nested_sweep(x, np.array(["a", "b"]), [0], SETUP)
+    r2 = dict(zip(cr.MODELS, cr.model_r2(sums)[0].T, strict=True))
+
+    assert r2[cr.BOTH][1] > 0.5
+    np.testing.assert_allclose(r2[cr.BOTH], r2[cr.CROSS_ONLY])
+    np.testing.assert_allclose(r2[cr.IN_REGION], r2[cr.OWN])
+
+
+def test_lead_table_gives_no_p_value_without_an_observed_correlation():
+    observed = np.array([np.nan, 0.1, 0.2])
+    null = np.full((20, 3), 0.05)
+
+    table = cr.lead_table(observed, null, 1, ("x", "y"))
+
+    no_data = table.filter((table["leader"] == "y") & (table["lead_h"] == 1))
+    assert no_data["p_value"].is_nan().all()
+    with_data = table.filter((table["leader"] == "x") & (table["lead_h"] == 1))
+    assert with_data["p_value"].item() == pytest.approx(1 / 21)
+
+
+def test_lead_table_gives_no_interval_or_p_value_without_a_null():
+    observed = np.array([0.1, 0.1, 0.1])
+    null = np.full((20, 3), np.nan)
+
+    table = cr.lead_table(observed, null, 1, ("x", "y"))
+
+    for column in ("null_lo", "null_hi", "p_value"):
+        assert table[column].is_nan().all()
