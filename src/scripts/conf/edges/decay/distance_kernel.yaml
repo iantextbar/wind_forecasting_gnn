@@ -1,0 +1,7 @@
+# @package decay
+# Fixed Gaussian w = exp(−(d/σ)²), DCRNN's kernel (ladder step 2, D-037).
+_target_: scripts.edges.decay.DistanceKernel
+# DCRNN's rule, σ = std of the distances, over the edges of the per-region
+# k-nearest graphs, both regions together (python -m
+# scripts.edges.builders.measure at 7b22d04, all train hours, gold 9d41d2c7ea30).
+sigma_km: 101.0

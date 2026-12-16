@@ -1,0 +1,16 @@
+# Hourly ERA5 hard mask, ladder steps 5 and 6 (D-035, D-037).
+_target_: scripts.edges.builders.HourlyHard
+# The same 45° rule as the prevailing graph (D-004), so steps 4 and 5 differ
+# only in which wind decides.
+max_angle_deg: 45.0
+# Graphs decided at once: ~chunk_graphs · N² float32 alignments in memory
+# (1024 · 152² · 4 B ≈ 95 MB), so T' = 168 at B = 32 takes six chunks.
+chunk_graphs: 1024
+# One graph per input hour (T' = L) instead of the origin's (T' = 1).
+per_hour: false
+# Each region's graph is built on its own, with no edge between regions
+# (notebook 16). false links any two nodes, for the sensitivity run.
+per_region: true
+reverse: false
+# Ladder steps 5 and 6 carry the hourly wind on their edges (D-037).
+wind_features: true
