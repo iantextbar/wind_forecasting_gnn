@@ -50,7 +50,13 @@ class DataConfig:
 
 @dataclass
 class TrainerConfig:
-    """Training-loop settings (``trainer``; meanings in its YAML)."""
+    """Training-loop settings (``trainer``; meanings in its YAML).
+
+    ``loss`` and ``scheduler`` are ``_target_`` nodes the engine instantiates: the
+    masked loss (``scripts.engine.losses``), and an epoch-stepped learning-rate
+    scheduler built with ``_partial_: true`` (the engine passes the optimizer), or
+    None for a constant rate.
+    """
 
     max_epochs: int = MISSING
     patience: int = MISSING
@@ -62,6 +68,8 @@ class TrainerConfig:
     precision: str = MISSING
     require_bf16: bool = MISSING
     checkpoint_minutes: float = MISSING
+    loss: Any = MISSING
+    scheduler: Any = None
 
 
 @dataclass
@@ -77,10 +85,12 @@ class RunConfig:
 
 @dataclass
 class EvalConfig:
-    """Scoring settings (``eval``)."""
+    """Scoring settings (``eval``; meanings in its YAML)."""
 
     score_target: str = MISSING
+    second_target: str = MISSING
     band: list[int] = MISSING
+    short_history_hours: int = MISSING
 
 
 @dataclass

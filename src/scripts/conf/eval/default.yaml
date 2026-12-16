@@ -1,4 +1,12 @@
-# Scoring (M5, D-022). The main score is on targets/measured.
+# Scoring (M5, D-022). The main score is on targets/measured: measured output on
+# uncurtailed hours.
 score_target: targets/measured
+# The second score, labelled as such: every hour, with ONS's estimate on curtailed
+# ones (D-022, 2026-12-04).
+second_target: targets/training
 # Main horizon band, hours, inclusive.
 band: [4, 8]
+# A group with fewer finite training-target hours than this before the scored
+# range is reported as short-history: the loader's regional-fallback threshold, so
+# the breakdown separates the groups that borrowed their region's statistics.
+short_history_hours: ${data.stats.min_history_hours}

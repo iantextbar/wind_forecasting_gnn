@@ -13,3 +13,11 @@ precision: auto
 # Final runs refuse a GPU without bf16 (D-015).
 require_bf16: false
 checkpoint_minutes: 15
+# Masked loss on the training target (decided by the user, 2026-12-16): MSE,
+# matching D-022's RMSE. The same loss for every model (D-017).
+loss:
+  _target_: scripts.engine.losses.MaskedMSE
+# Constant learning rate (decided by the user, 2026-12-16), so a D-021 refit sees
+# the same rate at every epoch as the tune run it copies. Otherwise an
+# epoch-stepped scheduler with _partial_: true, e.g. torch.optim.lr_scheduler.StepLR.
+scheduler: null
