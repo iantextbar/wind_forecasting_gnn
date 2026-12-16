@@ -229,7 +229,7 @@ def test_dense_weights_pass_the_gradient_to_a_learned_decay(context):
 
 
 def test_static_context_matches_gold(context, synthetic_view):
-    distance = torch.as_tensor(synthetic_view.array("static/distance_km"))
+    distance = torch.tensor(synthetic_view.array("static/distance_km"))
 
     assert context.node_ids == synthetic_view.node_ids
     assert torch.equal(context.distance_km, distance)

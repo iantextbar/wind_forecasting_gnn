@@ -8,7 +8,15 @@ Phases from data to paper. Each phase has a target window, a status and exit cri
 - **Weather and other features** are prepared in every data phase (1–5) alongside the ONS data. Node features are not all decided yet.
 
 ## Current position
-*Updated 2026-12-15.*
+*Updated 2026-12-16.*
+
+**M1 (foundation) and M2 (loader) are done** (phase 5, [MODEL_PLAN.md](MODEL_PLAN.md): status table and exit-criteria reports): the foundation (PR #13) and the loader with its capacity history (PRs #16 and #17, post-merge review fixes included). On `model`, `uv run pytest` gives 650 passed, with the real gold. Through the loader, persistence reproduces gold's score within 1e-5, full gold takes 382 MB on the device and a dev epoch takes 0.4 s on CPU. **Next: the rest of wave 1**, M4 (training engine) and M5 + M7 (evaluation, fitted baselines), then waves 2 and 3. M3 (`model-edges`) is already open and merges `model` before its PR.
+
+**Process (2026-12-16):** PRs of the modelling stage go into `model`, not `main`; PRs #16 and #17 went into `main` by mistake, and `model` was brought up to date with it. `model` reaches `main` after M11, on the user's go.
+
+**Schedule:** unchanged: the component waves Dec 16–21, integration Dec 22–23, phase 6 runs from about Dec 23. M1 finished a day early (Dec 15) and M2 on the first day of its wave (Dec 16).
+
+*Previous update (2026-12-15):*
 
 **Gold is merged into `main` (PR #12), and the plan for the rest of phase 5 is approved:** [MODEL_PLAN.md](MODEL_PLAN.md) (D-041) on branch `model`. It covers the loader, edge builders and decays, training loop, evaluation, Hydra and W&B runs on both machines, every baseline (five fitted, MLP, LSTM, Graph WaveNet, MTGNN, AGCRN, DCRNN) and a v0 of the proposed model, with a global definition of success (S1–S13) and exit criteria per component. **Next: M1 (foundation) on `model-foundation`**, then the components in three waves of 2–3 parallel worktree sessions.
 
@@ -147,13 +155,14 @@ Start drafting the related-work, data and method sections in December, alongside
     - Origins without any scoreable target at any horizon: index only origins with at least one.
     - Dev-mode subset (D-012): a spatial cluster with upwind–downwind pairs 100–300 km apart.
   - **Upwind-ocean check (D-019):** go given by the user (2026-12-10), to run after gold and before phase 7.
-- **Answered (2026-12-11), train only, notebooks `10`–`15`.** Each item below was a proposal when written. Decided since: no ramp-up mask, the faulty-wind list (D-032), and the curtailment reason as an input (D-018). The others still wait for the user.
+- **Answered (2026-12-11), train only, notebooks `10`–`16`.** Each item below was a proposal when written. Decided since: no ramp-up mask, the faulty-wind list (D-032), and the curtailment reason as an input (D-018). The others still wait for the user.
   - `10_node_behaviour`: **commissioning ramp-up** is a target defect D-032 misses: 91% of newly registered capacity produces nothing in weeks 0–3, 49% in weeks 8–11, ~0 from week 26 (5.5% of train target hours, 39 groups). Proposed: a target mask after large capacity steps (D-032/D-038). No level shifts once the ramp-up is removed. Long low-output runs outside the ramp-up: 1.2% of train hours (optional mask). Northeast output is higher at night at the same ERA5 speed (proposed: local hour for D-026 and D-035).
   - `11_plant_wind_check`: the terrain explanation holds; measured wind explains each plant's own output far better than ERA5 (median R² 0.87 vs 0.59). Only 4 faulty sensors in train (`BAEJAB`, `MAEDS2`, `PEEPF2`, `PISR03`), touching 1.1% of limited hours with a training value. Proposed: a short documented list of plant-months with invalid wind, plus a constant-reading check (D-032/D-038). Owner-sourced wind grows in validation and test: check before the test evaluation.
   - `12_positions_and_directions`: no group looks misplaced; the 7 outliers are noisy nodes (poor power curves). Proposed: ERA5's train-mean direction for the 7 groups without a SIGEL direction (D-004); in the South neither stand-in is reliable.
   - `13_graph_ceiling`: a linear model on all sources adds a median R² 0.062 (4 h) / 0.074 (8 h) over own history, ~6× one source; 20 nearest sources give 75–85% of it; with the real (curtailed) inputs about 0.04. Sources help most on ramps. Proposed: ~20+ neighbours or the whole region with learned weights, direction as a weight not a hard mask (D-035/D-037); a ramp-hour metric (D-022).
   - `14_hourly_direction`: in the northeast the hourly direction adds nothing over SIGEL; influence follows the usual trade-wind path. In the South signals move south-west to north-east with fronts, against SIGEL (13 nodes: descriptive only). 850 hPa does not explain the delays: no 850 hPa table. Proposed: rest the hourly-weather claim on speed, the South and weather nodes (D-035/D-037).
   - `15_shared_curtailment_and_gaps`: curtailment is largely grid-wide (66% of limited group-hours fall in hours with over half the groups limited), so a graph could spread it. Proposed: also score each ladder step on origins without nearby limits, and give edges the source's `limited_share`. The reason changes how long a limit lasts (CNF persists, ENE does not): proposed as three past-only input channels (D-018/D-038). Input gaps cluster but no global outage indicator is needed.
+  - `16_cross_region` (2026-12-15): the South and the northeast do not help forecast each other at 0–72 h (regional |r| ≤ 0.048, inside the weekly-shift null; adding the other region gains < 0.0001 R² at 4–8 h). The exception is an inland Bahia cluster ≤ 1,800 km from the South (+0.0094 at 8 h, above every placebo), fading to +0.0046 at 1,800–2,200 km. Under one shared penalty, northeast sources cost South targets 0.017–0.018. Proposed: a same-region mask on every edge builder; the long-range signal goes to weather nodes (D-035/D-037, D-019).
 
 ### 5. Gold layer and infrastructure
 - **Exit criteria:**

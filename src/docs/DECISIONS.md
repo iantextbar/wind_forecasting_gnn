@@ -176,7 +176,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - 2026-12-07: **input shares count published members only** (decided by the user). Counting a member as expected until its last row told the inputs whether a silent member comes back. Now `share_present` and `limited_share` divide by the capacity of the members with a row at that hour (`members_published`); a D-032 mask still lowers the share (216,352 node-hours), a member with no row does not. Rejected: counting members, because reorganizations change counts with nothing missing (49 members stop while their group continues, in 17 groups); counting members from their first row on, because retired members would stay expected (1.06M member-hours); a timeout after the last row, because it would wrongly lower the share for K hours after each of those 49 stops to catch two gaps. Cost, to state in the paper: a silent member is not signalled in the inputs (`CJU_BACLA` 144 h, `CJU_CEESTI` 24 h). Targets keep the span rule, so neither is scored during a gap. Input shares below 1 fall from 4.55% to 4.45% of active train group-hours; targets are unchanged.
 
 ### D-039 Target scale and capacity history
-`Open` (target scale) · `Decided` (capacity history) · 2026-12-11
+`Open` (target scale) · `Decided` (capacity history, and its form on 2026-12-15) · 2026-12-11
 - **Question (from the professor):** forecast output in MW, normalized like any network input, with capacity history or a moving average as inputs, instead of the capacity factor (CF)?
 - **Capacity history as an input** (decided by the user): every model gets it, known up to the origin. It lets a model discount the ramp-up sag (D-032). Its form is open (e.g. capacity relative to the node's train mean, share added in the last weeks): gold stores capacity in MW and the loader derives the features.
 - **Target scale** (recommended, not decided): keep CF, z-scored per node on the run's training range. Metrics stay in CF (D-022).
@@ -190,6 +190,17 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - 2026-12-14: `node_hour` has `capacity_mw` (GOLD_PLAN G1).
 - **Revisit if:** the target scale matters once the graph is in the model (not tested).
 - 2026-12-14: **the target scale is left open by the user**, to be compared once the first real model runs. Gold stores both CF and capacity in MW (D-040), so the choice is a loader setting.
+- 2026-12-15: **the capacity input is not z-scored** (code-review fix on `model`). Over dev's one-year fit range, capacity is constant for 129 of 152 groups. Their std then falls to the `1e-3` MW floor, and a later step reaches z ≈ 3 × 10⁵ in validation. The loader scales it as `capacity / fit-range mean − 1` (`StatsConfig.relative`), the first form listed above. A short-history group takes its region's pooled mean, like every other fitted value.
+- 2026-12-15: **form of the capacity history decided by the user** (code-review follow-up). A window of raw capacity cannot show the sag, which lasts months (`10_node_behaviour`: the share of new capacity not producing is 91% in weeks 0–3 after a step, 49% in weeks 8–11, 13% in weeks 16–25, about 0 from week 26), and a 168 h lookback sees only a step of the last week. The loader derives, from capacity known at each hour:
+  - `capacity / EMA − 1` for exponential moving averages with half-lives of 4 and 12 weeks (`data.capacity_history_half_lives_hours`): the share added recently, large after a step, fading as the average catches up. The two let a model tell a fresh step from an older one. The values are read off the table above, not fitted.
+  - a history length (0 → 1 over 4 half-lives of the longest average): how far to trust the averages. It stands in for the first months of a node, whose averages have no reference yet.
+  - **No origin is dropped for it:** it is computed once over gold's whole axis from each node's first published capacity, using hours ≤ t only; a late node reads 0 until it publishes. A full trailing window would have cost the first W hours of train in tune and final runs, and late nodes more. Rejected: a moving std, which is 0 over most windows, like the z-score above.
+  - The raw `inputs/capacity_mw` channel stays, scaled relative to the fit mean.
+  - **Open:** the half-lives are read off the table, not fitted (config values, tune later); the raw channel could be dropped in an ablation; how many groups have a history too short for the averages is not measured (the history-length channel stands in). Code: branch `model-capacity`, stacked on `model-loader`; plan: `MODEL_PLAN.md` (M2).
+- 2026-12-16: **fixes from the post-merge review of the loader** (branch `loader-review-fixes`):
+  - With the MW scale, a short-history group borrows its region's target statistics in CF and applies them at its own capacity. Pooled in MW, a neutral forecast was CF 0.73 for a 112 MW group and 0.15 for a 549 MW one. A target at an origin before the group's first capacity is masked, unless its statistics are in CF, where the capacity cancels.
+  - A group with a capacity in gold's first 24 h is settled: history length 1. On real gold 115 groups publish at hour 0 and the next at hour 1,320.
+  - The history reads the highest capacity of the last 31 days (`data.capacity_history_dip_hours`), so a dip and its recovery are not new capacity; a drop that lasts is seen a month late. The MW conversion still uses the published capacity. Rejected: carrying a silent member's capacity forward. Gold has one silent-member episode (`BA4ECLA`, 144 h), an ONS id merge where the published sum is already right and carrying would double count 327 MW.
 
 ### D-040 Gold layout and build
 `Decided` · 2026-12-14
@@ -406,6 +417,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - Dense masks for the proposed model (the previous D-006); `@hydra.main` (CLAUDE.md); central registries; edges stored on disk (D-004).
 - **Trade-off:** two graph formats (edge lists and dense matrices), bridged by `Edges.to_dense()` and `dense_weights()`.
 - **Revisit if:** M10's measured memory shows the edge list gives no gain at T' = 1 and per-hour propagation is dropped.
+- 2026-12-16: **M1 and M2 are built and merged** (MODEL_PLAN's status table and reports). The input channels are groups behind one interface (`loader/features.py`): a new variant is a new class there, with no branch in the device code. **PRs of this stage go into `model`, not `main`** (#16 and #17 went into `main` by mistake; `model` was brought up to date with it).
 
 
 ## Experiments and infrastructure
@@ -536,6 +548,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **Why it matters:** leakage would help exactly the weather-driven edges and the weather-as-features control (D-026), not the distance or fixed-direction baselines, so it would inflate the gap the paper claims.
   - **Rejected:** a 120 h lag. It imitates ERA5's publication delay, but weather 5 days old is close to the usual wind (speed correlation 0.38), so that run would mostly reproduce the fixed-direction source and say little about leakage.
   - **Cost:** one extra configuration per weather-driven model (D-015).
+- 2026-12-15: **implemented in the loader** (M2, `transforms.lagged`): gold's wind array is shifted k hours later, with NaN in front. The first k origins read NaN wind, and no index wraps to gold's last hours, which are test data (a code-review finding on `ranges.origins`, which therefore takes no lag). Test: `test_lagged_wind_before_gold_is_nan`.
 
 ### D-024 Simple baselines
 `Decided` · 2026-11-21
