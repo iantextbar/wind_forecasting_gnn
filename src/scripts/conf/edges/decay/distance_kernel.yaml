@@ -1,8 +1,8 @@
 # @package decay
 # Fixed Gaussian w = exp(−(d/σ)²), DCRNN's kernel (ladder step 2, D-037).
 _target_: scripts.edges.decay.DistanceKernel
-# DCRNN's rule, σ = std of the distances, over the pairs of the matched k = 22
-# graph on real gold (python -m scripts.edges.builders.measure, gold
-# 9d41d2c7ea30, 2026-12-15). Over every pair it would be 939.5 km, set by the
-# northeast–South gap rather than by the neighbours the kernel weighs.
-sigma_km: 394.5
+# DCRNN's rule, σ = std of the distances, over the edges of the per-region
+# k-nearest graphs, both regions together (python -m
+# scripts.edges.builders.measure at aad42f3, gold 9d41d2c7ea30). Separately the
+# regions give 97 km (Nordeste) and 137 km (Sul).
+sigma_km: 98.0

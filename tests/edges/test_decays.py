@@ -108,8 +108,10 @@ def test_gradients_reach_ell_and_p_and_both_stay_positive():
 
 
 def test_learned_values_are_physical():
+    # It starts at the fixed kernel, so ladder step 3 differs from step 2 only by
+    # learning ℓ and p.
     assert decay("learned_distance").learned_values() == pytest.approx(
-        {"ell_km": 394.5, "p": 2.0}
+        {"ell_km": decay("distance_kernel").sigma_km, "p": 2.0}
     )
     assert DistanceKernel(sigma_km=10.0).learned_values() == {}
     assert not list(DistanceKernel(sigma_km=10.0).parameters())
