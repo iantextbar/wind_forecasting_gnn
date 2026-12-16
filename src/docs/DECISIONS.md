@@ -196,6 +196,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - a history length (0 → 1 over 4 half-lives of the longest average): how far to trust the averages. It stands in for the first months of a node, whose averages have no reference yet.
   - **No origin is dropped for it:** it is computed once over gold's whole axis from each node's first published capacity, using hours ≤ t only; a late node reads 0 until it publishes. A full trailing window would have cost the first W hours of train in tune and final runs, and late nodes more. Rejected: a moving std, which is 0 over most windows, like the z-score above.
   - The raw `inputs/capacity_mw` channel stays, scaled relative to the fit mean.
+  - **Open:** the half-lives are read off the table, not fitted (config values, tune later); the raw channel could be dropped in an ablation; how many groups have a history too short for the averages is not measured (the history-length channel stands in). Code: branch `model-capacity`, stacked on `model-loader`; plan: `MODEL_PLAN.md` (M2).
 
 ### D-040 Gold layout and build
 `Decided` · 2026-12-14
@@ -542,6 +543,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **Why it matters:** leakage would help exactly the weather-driven edges and the weather-as-features control (D-026), not the distance or fixed-direction baselines, so it would inflate the gap the paper claims.
   - **Rejected:** a 120 h lag. It imitates ERA5's publication delay, but weather 5 days old is close to the usual wind (speed correlation 0.38), so that run would mostly reproduce the fixed-direction source and say little about leakage.
   - **Cost:** one extra configuration per weather-driven model (D-015).
+- 2026-12-15: **implemented in the loader** (M2, `transforms.lagged`): gold's wind array is shifted k hours later, with NaN in front. The first k origins read NaN wind, and no index wraps to gold's last hours, which are test data (a code-review finding on `ranges.origins`, which therefore takes no lag). Test: `test_lagged_wind_before_gold_is_nan`.
 
 ### D-024 Simple baselines
 `Decided` · 2026-11-21

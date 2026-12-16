@@ -226,6 +226,25 @@ def test_era5_lag_reads_wind_k_hours_back(
         )
 
 
+@pytest.mark.parametrize("lag", [3, 12])
+def test_lagged_wind_before_gold_is_nan(synthetic_view, make_source, data_config, lag):
+    # The first origin's lagged window starts `lag` hours before gold's first hour:
+    # NaN there, not the last (test) hours of gold, which a negative index would read.
+    changes = {"era5_lag_hours": lag, "weather_features": True}
+    fitted = fit_loader(
+        synthetic_view, synthetic_view.split("train"), replace(data_config, **changes)
+    )
+    source = make_source(synthetic_view, fitted, **changes)
+    first = source.dims.lookback - 1
+
+    wind = _one(source, first).wind[0]
+
+    assert torch.isnan(wind[:lag]).all()
+    np.testing.assert_array_equal(
+        wind[lag:, :, 0], synthetic_view.array("weather/u100")[: first + 1 - lag]
+    )
+
+
 def test_d026_weather_and_local_hour_can_be_features(synthetic_view, make_source):
     plain = make_source(synthetic_view)
     control = make_source(

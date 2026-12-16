@@ -110,7 +110,9 @@ def origins(
     It is kept when
     - T and all its targets lie in ``part``: a sample never forecasts hours of the
       next split (D-020 boundaries). Inputs may reach back before ``part``, which
-      is past data, but not before gold's first hour;
+      is past data, but not before gold's first hour. A lagged ERA5 window
+      (D-023) can reach k hours further back: ``transforms.lagged`` shifts the
+      array and leaves NaN there, so it never wraps to gold's last hours;
     - with ``require_target`` (training), at least one node of the view has a
       finite training target among T + 1 … T + H (D-008). Evaluation passes
       False and keeps every origin; the masks decide what is scored.
