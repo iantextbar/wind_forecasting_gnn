@@ -104,7 +104,7 @@ gold/
 - **Shares are 0, not NaN, where silver is null:** nothing is present or known to be limited there (D-018, D-038).
 - **`exists` uses only the past.** The earlier proposal, `members_expected > 0`, looks ahead (a span ends at the last row). They differ on 24 group-hours: `CJU_BAALV` has no expected member on 2022-05-31 (local), inside its span, and `exists` stays true there.
 - **Node order:** `stable_group`, ascending. `nodes.parquet` holds `stable_group`, `region`, `state`, `latitude`, `longitude`, `position_source`, `prevailing_from_deg`.
-- **The 7 groups without a SIGEL direction stay null.** ERA5's train-mean stand-in is fitted, so the edge builder computes it.
+- **The 7 groups without a SIGEL direction stay null.** ERA5's train-mean stand-in is fitted, so the edge builder computes it. *2026-12-15 (MODEL_PLAN, D-041):* it is computed in loader fitting with every other fitted value, on the run's fit range, and passed to the edge builder through `StaticContext.prevailing_from_deg`.
 - **`[dst, src]`** matches D-006's edge masks. The EDA has four geometry versions, two of which disagree, so this one is tested.
 
 ### Model-agnostic by design

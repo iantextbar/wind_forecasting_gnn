@@ -1,0 +1,15 @@
+# Training loop settings (M4). M1 placeholders, to be set by M4 and tuning.
+max_epochs: 100
+# Early stopping on the validation training-target loss (D-017).
+patience: 10
+# Refit on train + validation for this many epochs (D-021); null: early stopping.
+fixed_epochs: null
+batch_size: 32
+lr: 1.0e-3
+weight_decay: 0.0
+grad_clip_norm: 5.0
+# auto: bf16, else fp16 with a scaler, else fp32, from the device (D-009).
+precision: auto
+# Final runs refuse a GPU without bf16 (D-015).
+require_bf16: false
+checkpoint_minutes: 15

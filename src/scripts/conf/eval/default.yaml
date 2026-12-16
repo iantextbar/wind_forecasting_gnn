@@ -1,0 +1,4 @@
+# Scoring (M5, D-022). The main score is on targets/measured.
+score_target: targets/measured
+# Main horizon band, hours, inclusive.
+band: [4, 8]
