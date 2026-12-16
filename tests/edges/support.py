@@ -15,7 +15,8 @@ from hydra.utils import instantiate
 from omegaconf import OmegaConf
 from torch import Tensor
 
-from scripts.edges.base import EdgeBuilder, EdgeDecay, Edges
+from scripts.edges.base import EdgeDecay, Edges
+from scripts.edges.builders.measure import builder_from_yaml as builder  # noqa: F401
 from scripts.gold.static import geometry
 from scripts.loader.batch import Batch, StaticContext
 
@@ -28,13 +29,6 @@ FIXED = ("none", "full", "distance_topk", "prevailing")
 
 def yaml_node(group: str, name: str):
     return OmegaConf.load(str(CONF / group / f"{name}.yaml"))
-
-
-def builder(name: str, context: StaticContext, **options) -> EdgeBuilder:
-    """The builder ``conf/edges/<name>.yaml`` configures, with ``options``; a
-    partial, so the context reaches it as itself, not as a DictConfig."""
-    node = OmegaConf.merge(yaml_node("edges", name), options)
-    return instantiate(node, _partial_=True)(context)
 
 
 def decay(name: str, **options) -> EdgeDecay:

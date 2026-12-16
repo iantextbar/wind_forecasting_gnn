@@ -3,9 +3,10 @@
 ``uv run python -m scripts.edges.builders.measure [--save-log]`` logs:
 
 - the hard-mask densities §A.1 quotes, which are over all ordered pairs
-  (``per_region=false``): ``hourly_hard`` at T' = 1 on one train hour per day
-  (median, 10th and 90th percentile share of pairs on, mean in-degree), the
-  ``prevailing`` graph's share, and the k of the cross-region sensitivity run;
+  (``per_region=false``): ``hourly_hard`` at T' = 1 on every train hour, since
+  its size has a strong daily cycle (median, 10th and 90th percentile share of
+  pairs on, mean in-degree), the ``prevailing`` graph's share, and the k of the
+  cross-region sensitivity run;
 - per region, ``matched_k``: the ``distance_topk`` k matched to the mean in-degree
   of that region's hourly graph (D-025);
 - DCRNN's kernel width for ``distance_kernel``: the std of the edge lengths of
@@ -46,7 +47,7 @@ LOG_STEP = "model/edges"
 CONF = files("scripts.conf")
 BUILDERS = ("none", "full", "distance_topk", "prevailing", "hourly_hard")
 FIT_SPLIT = "train"
-HOURS_PER_DAY = 24
+HOURS_PER_CHUNK = 1024  # graphs held at once while counting edges over the fit range
 PERCENTILES = (10, 50, 90)
 INDEX_BYTES = 2 * 8  # one long source and one long destination per edge
 MIB = 2**20
@@ -80,12 +81,26 @@ def mean_in_degree(edges: Edges) -> float:
     return links / (edges.graphs * edges.nodes)
 
 
-def in_degree_of(edges: Edges, nodes: Tensor) -> float:
-    """Mean incoming edges per graph and destination, self-loops excluded, over
-    the destinations where ``nodes`` (``[N]`` bool) is True."""
-    destination = edges.index[1][~edges.self_loop] % edges.nodes
+def hourly_counts(
+    builder: EdgeBuilder, view: GoldView, hours: np.ndarray, chunk: int
+) -> tuple[np.ndarray, Tensor]:
+    """Size of ``builder``'s origin graph at each of ``hours`` (``[H]`` gold time
+    indices), built ``chunk`` hours at a time.
 
-    return int(nodes[destination].sum()) / (edges.graphs * int(nodes.sum()))
+    Returns:
+        ``[H]`` share of ordered pairs i ≠ j that are on, per hour, and ``[N]``
+        mean incoming edges per destination over the hours, self-loops excluded.
+    """
+    shares, incoming = [], 0
+    for first in range(0, len(hours), chunk):
+        batch = wind_batch(view, hours[first : first + chunk], lookback=1)
+        with torch.no_grad():
+            edges = builder(batch)[FARM]
+        shares.append(density(edges).numpy())
+        destination = edges.index[1][~edges.self_loop] % edges.nodes
+        incoming = incoming + torch.bincount(destination, minlength=edges.nodes)
+
+    return np.concatenate(shares), incoming.double() / len(hours)
 
 
 def wind_batch(view: GoldView, origins: np.ndarray, lookback: int) -> Batch:
@@ -150,19 +165,18 @@ def measure(view: GoldView, batch_size: int, lookback: int) -> None:
 
     # §A.1's densities are shares of all ordered pairs, so they are measured on
     # the pooled graphs.
-    daily = np.arange(fit.start, fit.stop, HOURS_PER_DAY)
-    hours = wind_batch(view, daily, lookback=1)
-    with torch.no_grad():
-        pooled = builder_from_yaml("hourly_hard", context, per_region=False)(hours)
-    pooled = pooled[FARM]
-    shares = density(pooled).numpy()
+    # Every hour: a stride of 24 would sample one hour of the daily cycle.
+    hours = np.arange(fit.start, fit.stop)
+    counted = {"wind_features": False}  # only the edges are counted
+    pooled = builder_from_yaml("hourly_hard", context, per_region=False, **counted)
+    shares, incoming = hourly_counts(pooled, view, hours, HOURS_PER_CHUNK)
     low, median, high = np.percentile(shares, PERCENTILES)
-    in_degree = mean_in_degree(pooled)
+    in_degree = float(incoming.mean())
     logger.info(
-        "hourly_hard, per_region=false, on %d %s hours (one per day), N = %d: median "
+        "hourly_hard, per_region=false, on all %d %s hours, N = %d: median "
         "%.1f%% of ordered pairs on (p10 %.1f%%, p90 %.1f%%), mean %.1f%%, mean "
         "in-degree %.2f (matched_k: k = %d)",
-        len(daily),
+        len(hours),
         FIT_SPLIT,
         n,
         100 * median,
@@ -174,7 +188,7 @@ def measure(view: GoldView, batch_size: int, lookback: int) -> None:
     )
     with torch.no_grad():
         prevailing = builder_from_yaml("prevailing", context, per_region=False)(
-            wind_batch(view, daily[:1], 1)
+            wind_batch(view, hours[:1], 1)
         )[FARM]
     # §A.1's 10.9% was measured over the groups with a SIGEL direction only;
     # the run's graph also links the ERA5 stand-ins (D-004).
@@ -193,13 +207,13 @@ def measure(view: GoldView, batch_size: int, lookback: int) -> None:
     )
 
     # The graphs runs use: each region's own, so each gets its own k.
-    with torch.no_grad():
-        hourly = builder_from_yaml("hourly_hard", context)(hours)[FARM]
+    hourly = builder_from_yaml("hourly_hard", context, **counted)
+    _, incoming = hourly_counts(hourly, view, hours, HOURS_PER_CHUNK)
     k = {}
     for code, name in enumerate(context.region_names):
         inside = context.region == code
         size_of_region = int(inside.sum())
-        in_degree = in_degree_of(hourly, inside)
+        in_degree = float(incoming[inside].mean())
         k[name] = matched_k(in_degree, size_of_region)
         logger.info(
             "hourly_hard in %s (%d nodes): mean in-degree %.2f (%.1f%% of its "

@@ -102,7 +102,9 @@ def nearest(
 
     distance = context.distance_km.masked_fill(~candidates, torch.inf)
     width = int(taken.max())
-    order = distance.topk(width, dim=1, largest=False).indices
+    # A stable sort, not topk: topk breaks ties arbitrarily, and differently on
+    # CPU and CUDA.
+    order = distance.argsort(dim=1, stable=True)[:, :width]
     keep = torch.arange(width, device=taken.device)[None, :] < taken[:, None]
     on = torch.zeros_like(candidates)
     on.scatter_(1, order, keep)

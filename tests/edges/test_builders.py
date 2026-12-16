@@ -7,6 +7,7 @@ import dataclasses
 import itertools
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 from edges.support import (
@@ -30,7 +31,13 @@ from scripts.conf import check_target
 from scripts.conf.schema import INJECTED
 from scripts.edges.base import FARM, GEOMETRY_FEATURES, check_edges, dense_weights
 from scripts.edges.builders import WIND_FEATURES, DistanceTopK, matched_k
-from scripts.edges.builders.measure import mean_in_degree
+from scripts.edges.builders.distance import nearest
+from scripts.edges.builders.measure import (
+    density,
+    hourly_counts,
+    mean_in_degree,
+    wind_batch,
+)
 from scripts.loader.batch import StaticContext
 
 WEST, MIDDLE, EAST = 0, 1, 2
@@ -142,6 +149,17 @@ def test_the_wind_features_describe_the_edge(line):
     loops = edges.self_loop
     for name in ("alignment", "along_km", "cross_km"):
         assert (edges.feature(name)[loops] == 0).all()
+
+
+@pytest.mark.parametrize("calm", [0.0, torch.nan], ids=["calm", "nan"])
+def test_an_edge_without_a_wind_direction_has_no_along_or_cross_distance(line, calm):
+    wind = torch.full((1, 1, 3, 2), calm)
+
+    edges = builder("full", line, wind_features=True)(batch(wind))[FARM]
+
+    assert (~edges.self_loop).any()
+    for name in WIND_FEATURES:
+        assert (edges.feature(name) == 0).all(), name
 
 
 @pytest.mark.parametrize("per_hour", [False, True])
@@ -332,6 +350,36 @@ def test_distance_topk_links_each_node_to_its_k_nearest(context):
         others[dst] = torch.inf
         farthest_kept = others[mask[dst]].max()
         assert (others[~mask[dst]] >= farthest_kept).all()
+
+
+def test_equidistant_neighbours_are_taken_in_node_order():
+    n, k = 152, 4
+    distance = torch.full((n, n), 10.0)
+    allowed = torch.ones(n, n, dtype=torch.bool)
+
+    on = nearest(
+        dataclasses.replace(line_context([-35.0] * n), distance_km=distance),
+        torch.full((n,), k),
+        allowed,
+    )
+
+    for dst in (0, 2, n - 1):
+        expected = [src for src in range(n) if src != dst][:k]
+        assert torch.nonzero(on[dst]).flatten().tolist() == expected
+
+
+@pytest.mark.parametrize("chunk", [5, 7, 1000])
+def test_hourly_counts_cover_every_hour_whatever_the_chunk(
+    context, synthetic_view, chunk
+):
+    hours = np.arange(48)
+    made = builder("hourly_hard", context)
+
+    shares, incoming = hourly_counts(made, synthetic_view, hours, chunk)
+
+    whole = made(wind_batch(synthetic_view, hours, lookback=1))[FARM]
+    assert shares == pytest.approx(density(whole).numpy())
+    assert float(incoming.mean()) == pytest.approx(mean_in_degree(whole))
 
 
 @pytest.mark.parametrize("target", [0.0, 1.4, 2.6, 4.5, 6.9, 30.0])

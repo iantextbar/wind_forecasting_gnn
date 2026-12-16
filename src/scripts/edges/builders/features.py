@@ -102,8 +102,11 @@ class WindFeatures(EdgeFeatures):
         # A calm or missing wind has no direction: its edges carry neither an along
         # nor a cross component. Self-loops have no bearing (sin = cos = 0), so they
         # get alignment 0 too, and distance 0 makes both distances 0.
+        # sin must be masked too: from the filled cos = 0 it would be 1, and the
+        # edge would pass for a pure crosswind one.
+        directed = ~torch.isnan(cos)
         cos = torch.nan_to_num(cos, nan=0.0)
-        sin = (1.0 - cos * cos).clamp_min(0.0).sqrt()
+        sin = torch.where(directed, (1.0 - cos * cos).clamp_min(0.0).sqrt(), 0.0)
         speed = torch.nan_to_num(torch.hypot(u, v), nan=0.0)
         columns = torch.stack([cos, distance * cos, distance * sin, speed], dim=1)
 
