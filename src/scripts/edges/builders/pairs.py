@@ -31,13 +31,17 @@ logger = logging.getLogger(__name__)
 class PairBuilder(EdgeBuilder):
     """A builder that switches each ordered pair on or off.
 
-    Which edges exist is the subclass's answer, in :meth:`index`. What those edges
-    carry is the answer of ``features``, an :class:`~features.EdgeFeatures`. This
-    class puts the two together and applies ``reverse``.
+    Which edges exist is the subclass's answer, in :meth:`index`, within the pairs
+    that ``allowed`` permits (``[N_dst, N_src]`` bool). What those edges carry is
+    the answer of ``features``, an :class:`~features.EdgeFeatures`. This class puts
+    the two together and applies ``reverse``.
 
     Args:
         context: static geometry of the run's nodes.
         per_hour: one graph per input hour (T' = L) instead of the origin's.
+        per_region: build each region's graph on its own, with no edge between
+            regions (``src/notebooks/16_cross_region.ipynb``). Off links any two
+            nodes, for the cross-region sensitivity run.
         reverse: flip every edge except self-loops (j → i for each i → j), the
             control that tests whether the direction matters (D-037).
         wind_features: the edges carry :class:`~features.WindFeatures` (D-035)
@@ -50,10 +54,14 @@ class PairBuilder(EdgeBuilder):
         context: StaticContext,
         *,
         per_hour: bool = False,
+        per_region: bool = True,
         reverse: bool = False,
         wind_features: bool = False,
     ) -> None:
         super().__init__(context, per_hour=per_hour)
+        self.register_buffer(
+            "allowed", allowed_pairs(context, per_region), persistent=False
+        )
         self.reverse = reverse
         self.features: EdgeFeatures = (
             WindFeatures() if wind_features else GeometryFeatures()
@@ -100,7 +108,8 @@ class FixedPairBuilder(PairBuilder):
         context: static geometry of the run's nodes.
         on: ``[N_dst, N_src]`` bool, True where the edge src → dst is on; the
             diagonal is ignored (self-loops are always added).
-        **options: ``per_hour``, ``reverse``, ``wind_features`` (:class:`PairBuilder`).
+        **options: ``per_hour``, ``per_region``, ``reverse``, ``wind_features``
+            (:class:`PairBuilder`).
     """
 
     def __init__(self, context: StaticContext, on: Tensor, **options: bool) -> None:
@@ -108,6 +117,7 @@ class FixedPairBuilder(PairBuilder):
         if on.shape != (context.nodes, context.nodes) or on.dtype != torch.bool:
             raise ValueError(f"on: {on.dtype} {tuple(on.shape)}, not bool [N, N]")
 
+        on = on & self.allowed
         on = on | torch.eye(context.nodes, dtype=torch.bool, device=on.device)
         dst, src = torch.nonzero(on, as_tuple=True)
         # A buffer, so the graph moves with the module to the model's device.
@@ -156,12 +166,26 @@ class WindPairBuilder(PairBuilder):
 
         parts = []
         for first, chunk in _chunks(wind, self.chunk_graphs):
-            on = self.pairs(chunk) | eye
+            on = (self.pairs(chunk) & self.allowed) | eye
             graph, dst, src = torch.nonzero(on, as_tuple=True)
             flat = (graph + first) * nodes
             parts.append(torch.stack([flat + src, flat + dst]))
 
         return torch.cat(parts, dim=1)
+
+
+def allowed_pairs(context: StaticContext, per_region: bool) -> Tensor:
+    """``[N_dst, N_src]`` bool, True where a builder may put the edge src → dst:
+    nodes of the same region when ``per_region``, else any two nodes."""
+    if not per_region:
+        return torch.ones(
+            context.nodes,
+            context.nodes,
+            dtype=torch.bool,
+            device=context.region.device,
+        )
+
+    return context.region[:, None] == context.region[None, :]
 
 
 def share_on(on: Tensor) -> float:

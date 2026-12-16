@@ -2,12 +2,14 @@
 
 ``uv run python -m scripts.edges.builders.measure [--save-log]`` logs:
 
-- the hard-mask densities §A.1 quotes: ``hourly_hard`` at T' = 1 on one train
-  hour per day (median, 10th and 90th percentile share of ordered pairs on, mean
-  in-degree), and the ``prevailing`` graph's share;
-- ``matched_k``, the ``distance_topk`` k matched to the hourly graph's mean
-  in-degree (D-025), and DCRNN's kernel width (std of the pair distances) for
-  ``distance_kernel``;
+- the hard-mask densities §A.1 quotes, which are over all ordered pairs
+  (``per_region=false``): ``hourly_hard`` at T' = 1 on one train hour per day
+  (median, 10th and 90th percentile share of pairs on, mean in-degree), the
+  ``prevailing`` graph's share, and the k of the cross-region sensitivity run;
+- per region, ``matched_k``: the ``distance_topk`` k matched to the mean in-degree
+  of that region's hourly graph (D-025);
+- DCRNN's kernel width for ``distance_kernel``: the std of the edge lengths of
+  those k-nearest graphs, both regions together;
 - per builder, at B = 32 train origins and T' = 1 and L: edges, edges per graph,
   and the edge list's memory (index + features). Samples are built one at a time
   and summed, so ``full`` per hour (about 124M edges, over 2 GB) is counted
@@ -78,6 +80,14 @@ def mean_in_degree(edges: Edges) -> float:
     return links / (edges.graphs * edges.nodes)
 
 
+def in_degree_of(edges: Edges, nodes: Tensor) -> float:
+    """Mean incoming edges per graph and destination, self-loops excluded, over
+    the destinations where ``nodes`` (``[N]`` bool) is True."""
+    destination = edges.index[1][~edges.self_loop] % edges.nodes
+
+    return int(nodes[destination].sum()) / (edges.graphs * int(nodes.sum()))
+
+
 def wind_batch(view: GoldView, origins: np.ndarray, lookback: int) -> Batch:
     """A batch holding only the ERA5 wind of ``lookback`` hours up to each origin
     (``[O]`` gold time indices, each ≥ ``lookback`` − 1), for measuring builders
@@ -138,17 +148,20 @@ def measure(view: GoldView, batch_size: int, lookback: int) -> None:
     context = StaticContext.build(view, stats)
     n = context.nodes
 
-    # §A.1's density: one train hour per day, the hourly graph at each.
+    # §A.1's densities are shares of all ordered pairs, so they are measured on
+    # the pooled graphs.
     daily = np.arange(fit.start, fit.stop, HOURS_PER_DAY)
-    hourly = builder_from_yaml("hourly_hard", context)
+    hours = wind_batch(view, daily, lookback=1)
     with torch.no_grad():
-        edges = hourly(wind_batch(view, daily, lookback=1))[FARM]
-    shares = density(edges).numpy()
+        pooled = builder_from_yaml("hourly_hard", context, per_region=False)(hours)
+    pooled = pooled[FARM]
+    shares = density(pooled).numpy()
     low, median, high = np.percentile(shares, PERCENTILES)
-    in_degree = mean_in_degree(edges)
+    in_degree = mean_in_degree(pooled)
     logger.info(
-        "hourly_hard on %d %s hours (one per day), N = %d: median %.1f%% of ordered "
-        "pairs on (p10 %.1f%%, p90 %.1f%%), mean %.1f%%, mean in-degree %.1f",
+        "hourly_hard, per_region=false, on %d %s hours (one per day), N = %d: median "
+        "%.1f%% of ordered pairs on (p10 %.1f%%, p90 %.1f%%), mean %.1f%%, mean "
+        "in-degree %.2f (matched_k: k = %d)",
         len(daily),
         FIT_SPLIT,
         n,
@@ -157,9 +170,10 @@ def measure(view: GoldView, batch_size: int, lookback: int) -> None:
         100 * high,
         100 * shares.mean(),
         in_degree,
+        matched_k(in_degree, n),
     )
     with torch.no_grad():
-        prevailing = builder_from_yaml("prevailing", context)(
+        prevailing = builder_from_yaml("prevailing", context, per_region=False)(
             wind_batch(view, daily[:1], 1)
         )[FARM]
     # §A.1's 10.9% was measured over the groups with a SIGEL direction only;
@@ -168,8 +182,9 @@ def measure(view: GoldView, batch_size: int, lookback: int) -> None:
     sigel = torch.as_tensor(~stats.prevailing_fitted)
     off = ~torch.eye(n, dtype=torch.bool)
     logger.info(
-        "prevailing: %.1f%% of ordered pairs on, mean in-degree %.1f; %.1f%% among "
-        "the %d groups with a SIGEL direction (the other %d use the ERA5 stand-in)",
+        "prevailing, per_region=false: %.1f%% of ordered pairs on, mean in-degree "
+        "%.1f; %.1f%% among the %d groups with a SIGEL direction (the other %d use "
+        "the ERA5 stand-in)",
         100 * float(density(prevailing)[0]),
         mean_in_degree(prevailing),
         100 * float(on[sigel[:, None] & sigel[None, :] & off].double().mean()),
@@ -177,23 +192,36 @@ def measure(view: GoldView, batch_size: int, lookback: int) -> None:
         n - int(sigel.sum()),
     )
 
-    k = matched_k(in_degree, n)
-    logger.info("matched_k: k = %d for a mean in-degree of %.2f", k, in_degree)
-    # DCRNN's kernel width is the std of the distances. Over every pair it is
-    # set by the ~2,000 km northeast–South gap; over the matched k-nearest pairs
-    # it describes the edges the step-2 kernel actually weighs.
-    distance = context.distance_km.double()
+    # The graphs runs use: each region's own, so each gets its own k.
+    with torch.no_grad():
+        hourly = builder_from_yaml("hourly_hard", context)(hours)[FARM]
+    k = {}
+    for code, name in enumerate(context.region_names):
+        inside = context.region == code
+        size_of_region = int(inside.sum())
+        in_degree = in_degree_of(hourly, inside)
+        k[name] = matched_k(in_degree, size_of_region)
+        logger.info(
+            "hourly_hard in %s (%d nodes): mean in-degree %.2f (%.1f%% of its "
+            "possible neighbours), matched_k: k = %d",
+            name,
+            size_of_region,
+            in_degree,
+            100 * in_degree / max(size_of_region - 1, 1),
+            k[name],
+        )
+
+    # DCRNN's kernel width is the std of the distances, taken here over the edges
+    # the step-2 kernel weighs. One width for both regions.
     topk = builder_from_yaml("distance_topk", context, k=k).one_graph
     near = topk[:, topk[0] != topk[1]]
+    lengths = context.distance_km.double()[near[1], near[0]]
     logger.info(
-        "kernel width (std of distances, DCRNN's rule): %.1f km over all %d pairs, "
-        "%.1f km over the %d pairs of the k = %d graph (median %.1f km)",
-        float(distance[off].std()),
-        n * (n - 1),
-        float(distance[near[1], near[0]].std()),
+        "kernel width (std of edge lengths, DCRNN's rule): %.1f km over the %d edges "
+        "of the per-region k-nearest graphs (median %.1f km)",
+        float(lengths.std()),
         near.shape[1],
-        k,
-        float(distance[near[1], near[0]].median()),
+        float(lengths.median()),
     )
 
     # Sizes at B = batch_size: origins spread over train, each with a full window.

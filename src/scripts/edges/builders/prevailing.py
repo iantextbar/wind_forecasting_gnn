@@ -22,7 +22,7 @@ class PrevailingDirection(FixedPairBuilder):
         context: static geometry of the run's nodes.
         max_angle_deg: largest angle between the source's prevailing wind and
             the bearing source → destination for the edge to be on.
-        per_hour, reverse, wind_features: as :class:`~pairs.PairBuilder`.
+        per_hour, per_region, reverse, wind_features: as :class:`~pairs.PairBuilder`.
     """
 
     def __init__(
@@ -31,6 +31,7 @@ class PrevailingDirection(FixedPairBuilder):
         *,
         max_angle_deg: float,
         per_hour: bool = False,
+        per_region: bool = True,
         reverse: bool = False,
         wind_features: bool = False,
     ) -> None:
@@ -38,6 +39,7 @@ class PrevailingDirection(FixedPairBuilder):
             context,
             downwind(context, max_angle_deg),
             per_hour=per_hour,
+            per_region=per_region,
             reverse=reverse,
             wind_features=wind_features,
         )

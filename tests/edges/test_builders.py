@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import itertools
 from pathlib import Path
 
@@ -30,6 +31,7 @@ from scripts.conf.schema import INJECTED
 from scripts.edges.base import FARM, GEOMETRY_FEATURES, check_edges, dense_weights
 from scripts.edges.builders import WIND_FEATURES, DistanceTopK, matched_k
 from scripts.edges.builders.measure import mean_in_degree
+from scripts.loader.batch import StaticContext
 
 WEST, MIDDLE, EAST = 0, 1, 2
 EASTERLY = 90.0  # blowing from the east, toward the west
@@ -179,8 +181,10 @@ def test_each_hourly_graph_is_the_origin_graph_of_its_own_hour(context):
 
 
 def test_reverse_changes_nothing_on_the_full_graph(context, gold_batch):
-    forward = builder("full", context)(gold_batch)[FARM]
-    backward = builder("full", context, reverse=True)(gold_batch)[FARM]
+    forward = builder("full", context, per_region=False)(gold_batch)[FARM]
+    backward = builder("full", context, per_region=False, reverse=True)(gold_batch)[
+        FARM
+    ]
 
     assert torch.equal(forward.to_dense(), backward.to_dense())
     assert forward.to_dense().all()
@@ -245,12 +249,81 @@ def test_dense_weights_refuses_the_hourly_graph(context):
         dense_weights(builder("hourly_hard", context), None, context)
 
 
+# --- one graph per region -------------------------------------------------------
+
+
+def only(context: StaticContext, nodes: torch.Tensor) -> StaticContext:
+    """``context`` cut down to ``nodes``, as if the others did not exist."""
+    pairs = (nodes[:, None], nodes[None, :])
+    return dataclasses.replace(
+        context,
+        node_ids=tuple(context.node_ids[i] for i in nodes.tolist()),
+        region=context.region[nodes],
+        distance_km=context.distance_km[pairs],
+        sin_bearing=context.sin_bearing[pairs],
+        cos_bearing=context.cos_bearing[pairs],
+        prevailing_from_deg=context.prevailing_from_deg[nodes],
+        fit_hours=context.fit_hours[nodes],
+    )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("per_hour", [False, True])
+@pytest.mark.parametrize("name", BUILDERS[1:])
+def test_a_regions_graph_is_the_graph_built_on_that_region_alone(
+    context, name, per_hour, reverse
+):
+    options = {"per_hour": per_hour, "reverse": reverse}
+    if name == "distance_topk":
+        options["k"] = 2
+    wind = mixed_wind(2, 4, context.nodes)
+    whole = builder(name, context, **options)(batch(wind))[FARM].to_dense()
+
+    assert len(context.region_names) > 1
+    for code in range(len(context.region_names)):
+        nodes = torch.nonzero(context.region == code).flatten()
+        alone = builder(name, only(context, nodes), **options)
+        expected = alone(batch(wind[:, :, nodes]))[FARM].to_dense()
+
+        assert torch.equal(whole[..., nodes[:, None], nodes[None, :]], expected)
+        outside = torch.nonzero(context.region != code).flatten()
+        assert not whole[..., nodes[:, None], outside[None, :]].any()
+
+
+def test_without_per_region_the_regions_are_linked(context, gold_batch):
+    edges = builder("full", context, per_region=False)(gold_batch)[FARM]
+
+    assert edges.to_dense().all()
+
+
+def test_distance_topk_takes_a_k_per_region(context):
+    k = {"Nordeste": 3, "Sul": 1}
+    edges = builder("distance_topk", context, k=k)(
+        batch(mixed_wind(1, 1, context.nodes))
+    )[FARM]
+
+    in_degree = edges.to_dense()[0, 0].sum(dim=1) - 1  # without the self-loop
+    expected = torch.tensor([k[context.region_names[r]] for r in context.region])
+    assert torch.equal(in_degree, expected)
+
+
+def test_a_k_per_region_is_refused_for_the_pooled_graph(context):
+    with pytest.raises(ValueError, match="per_region=false"):
+        DistanceTopK(context, k={"Nordeste": 3, "Sul": 1}, per_region=False)
+
+
+def test_a_region_without_a_k_is_refused(context):
+    with pytest.raises(ValueError, match="no k for regions"):
+        DistanceTopK(context, k={"Nordeste": 3})
+
+
 # --- distance top-k ---------------------------------------------------------------
 
 
 def test_distance_topk_links_each_node_to_its_k_nearest(context):
     k = 3
-    edges = DistanceTopK(context, k=k)(batch(mixed_wind(1, 1, context.nodes)))[FARM]
+    made = DistanceTopK(context, k=k, per_region=False)
+    edges = made(batch(mixed_wind(1, 1, context.nodes)))[FARM]
 
     mask = edges.to_dense()[0, 0] & ~torch.eye(context.nodes, dtype=torch.bool)
     assert (mask.sum(dim=1) == k).all()  # in-degree k for every destination
@@ -266,7 +339,9 @@ def test_matched_k_gives_a_mean_in_degree_within_one(context, target):
     n = context.nodes
     k = matched_k(target, n)
 
-    edges = DistanceTopK(context, k=k)(batch(mixed_wind(2, 1, n)))[FARM]
+    edges = DistanceTopK(context, k=k, per_region=False)(batch(mixed_wind(2, 1, n)))[
+        FARM
+    ]
 
     assert abs(mean_in_degree(edges) - min(target, n - 1)) <= 1
 

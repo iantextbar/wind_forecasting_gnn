@@ -26,7 +26,7 @@ class HourlyHard(WindPairBuilder):
             source → destination for the edge to be on.
         chunk_graphs: graphs decided at once; bounds the working memory to about
             ``chunk_graphs`` · N² alignment numbers.
-        per_hour, reverse, wind_features: as :class:`~pairs.PairBuilder`.
+        per_hour, per_region, reverse, wind_features: as :class:`~pairs.PairBuilder`.
     """
 
     def __init__(
@@ -36,6 +36,7 @@ class HourlyHard(WindPairBuilder):
         max_angle_deg: float,
         chunk_graphs: int,
         per_hour: bool = False,
+        per_region: bool = True,
         reverse: bool = False,
         wind_features: bool = False,
     ) -> None:
@@ -43,6 +44,7 @@ class HourlyHard(WindPairBuilder):
             context,
             chunk_graphs=chunk_graphs,
             per_hour=per_hour,
+            per_region=per_region,
             reverse=reverse,
             wind_features=wind_features,
         )

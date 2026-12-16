@@ -1,10 +1,15 @@
 # Each destination's k nearest sources, ladder steps 2 and 3 (D-037).
 _target_: scripts.edges.builders.DistanceTopK
-# matched_k on real train (python -m scripts.edges.builders.measure, gold
-# 9d41d2c7ea30, 2026-12-15): hourly_hard's mean in-degree is 21.63 over 1,127
-# train hours, so both graphs give each node ~22 neighbours (D-025).
-k: 22
+# One k per region, matched to the mean in-degree of hourly_hard's graph of that
+# region, so steps 2 and 5 give each node about as many neighbours (D-025).
+# The cross-region sensitivity run takes one k: edges.per_region=false edges.k=22.
+k:
+  Nordeste: 21
+  Sul: 4
 per_hour: false
+# Each region's graph is built on its own, with no edge between regions
+# (notebook 16). false links any two nodes, for the sensitivity run.
+per_region: true
 # Each source's k nearest destinations instead.
 reverse: false
 # Hourly wind features on the edges (D-035); off for ladder steps 1–4.
