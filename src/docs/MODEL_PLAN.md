@@ -6,7 +6,7 @@
 |---|---|---|
 | M0 decisions | `model` | `Done` 2026-12-15 |
 | M1 foundation | `model-foundation` | `Done` 2026-12-15 (PR #13) |
-| M2 loader | `model-loader` | `Not started` |
+| M2 loader | `model-loader` | `Built` 2026-12-15 (497b911, afffdc8), awaiting review and merge; capacity-history follow-up on `model-capacity` (see M2) |
 | M3 edge builders and decays | `model-edges` | `Not started` |
 | M4 training engine | `model-train` | `Not started` |
 | M5 evaluation, M7 fitted baselines | `model-eval` | `Not started` |
@@ -49,7 +49,7 @@ These components are built in **parallel sessions**, one per branch (§F), start
 | Data | Read gold only through `GoldStore`; `verify()` at run start; record `content_hash` | D-040, D-015 |
 | Fitting | **Everything fitted is fitted in one place, loader fitting, on the run's fit range only:** scalers, target scale, month × hour means, the regional fallback for short history, the ERA5 stand-in for the 7 groups without a SIGEL direction | D-002, D-020 |
 | Windows | Gold on the device, windows sliced by origin index. Training origins need at least one finite training target in 1..H; evaluation keeps every origin; a sample's targets stay inside its origin's range | D-008, D-020 |
-| Inputs | The same channels for every model in a comparison. Weather reaches the model only through edges, except in the D-026 control. ERA5 lag is a loader option | D-018, D-023, D-026 |
+| Inputs | The same channels for every model in a comparison, capacity history included (capacity relative to its fit mean, moving averages of capacity, how long the node has had a history). Weather reaches the model only through edges, except in the D-026 control. ERA5 lag is a loader option | D-018, D-023, D-026, D-039 |
 | Targets | Loss on `targets/training`. Main score on `targets/measured`, which never enters a batch. Target scale is a loader setting (CF z-scored per node by default; MW as an option) | D-022, D-039 |
 | Edges | PyG edge lists for the proposed model (§A.1); edge builder and decay are separate config groups (§A.2); self-loops always; "upwind" only from `scripts.edges.geometry`; `[dst, src]` for dense matrices | D-004–D-006, D-035 |
 | Loop | One in-house loop. Early stopping on the validation training-target loss. Final runs refit on train + validation for a fixed number of epochs | D-017, D-022, D-021 |
@@ -307,8 +307,19 @@ Exit:
 - **D-023:** with lag k, the wind at T equals gold's at T − k.
 - **D-026:** weather and local hour can be enabled as features.
 - Persistence through the loader reproduces gold S4 on real train within 1e-5.
+- **Capacity history (D-039, `model-capacity`):**
+  - capacity is scaled as `x / fit mean − 1`, never as a z-score: on real gold, a z-score put a later capacity step at 3 × 10⁵, because 129 of 152 groups have a constant capacity over a dev fit range;
+  - the EMA channels and the history length read hours ≤ t only (a truncation test), are finite, and drop no origin: a late node reads 0 until it publishes;
+  - a step shows as a jump in `capacity / EMA − 1`, fading at the half-life (`tests/loader/test_capacity_history.py`).
 - **Dev list (D-012):** about 20 RN → CE groups with train history, pairs 100–300 km apart. It is committed in `conf/data/nodes/dev.yaml` with its selection rule and output.
 - A dev epoch's batches take under 10 s on CPU, and full gold on the device takes ≤ 0.5 GB.
+
+**Open after the capacity-history follow-up (2026-12-15; the same list is in D-039):**
+- The half-lives (4 and 12 weeks) are read off the ramp-up table of `10_node_behaviour`, not fitted. Tune later; they are config values.
+- The raw `inputs/capacity_mw` channel stays beside the history channels. A stricter ablation could drop it.
+- `model-capacity` is stacked on `model-loader`, which is not merged into `model` or pushed: review and merge after M2, or together with it.
+- An ERA5 lag is applied by shifting gold's array with a NaN front (`transforms.lagged`), so the first k origins read NaN wind and no index wraps to the test period. `ranges.origins` takes no lag for that reason. Re-check if M4 builds windows another way.
+- How many groups have a short history for the capacity averages is not measured. The history-length channel is how a model discounts them.
 
 **M3 · Edge builders and decays** (`model-edges`): `edges/builders/`, `edges/decay/`, `conf/edges/`, `conf/edges/decay/`, `tests/edges/`
 - **Builders:**

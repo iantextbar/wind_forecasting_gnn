@@ -138,7 +138,10 @@ class StaticContext:
         bearing = np.radians(view.array("static/bearing_deg").astype(np.float64))
 
         def tensor(array: np.ndarray, dtype: torch.dtype) -> Tensor:
-            return torch.as_tensor(np.asarray(array), dtype=dtype, device=device)
+            # On the CPU a tensor shares its array's memory: the view's arrays
+            # are read-only, so those are copied rather than aliased.
+            owned = np.require(array, requirements=("C_CONTIGUOUS", "WRITEABLE"))
+            return torch.as_tensor(owned, dtype=dtype, device=device)
 
         return cls(
             node_ids=view.node_ids,

@@ -19,8 +19,16 @@ inputs:
   - inputs/limited_share_ene
   - inputs/limited_share_rel
   - inputs/capacity_mw
-# Capacity factor z-scored per node on the fit range (D-039).
+# Capacity factor z-scored per node on the fit range (D-039), or mw_node_z: MW
+# (CF × the capacity known at the origin) z-scored per node. Classes in
+# scripts.loader.transforms; D-039 leaves the choice open.
 target_scale: cf_node_z
+# Capacity history, every model (D-039): capacity / its moving average − 1 at each
+# half-life, plus how long the node has had a history. New capacity registers months
+# before it produces: the share of it not producing was 91% in weeks 0–3 after a
+# step, 49% in weeks 8–11 and 13% in weeks 16–25 (10_node_behaviour). 4 and 12 weeks
+# follow that tail; the values are read off that table, not fitted. [] turns it off.
+capacity_history_half_lives_hours: [672, 2016]
 # ERA5 lag (hours) for the sensitivity runs (D-023); 0: ERA5 at t known at t.
 era5_lag_hours: 0
 # D-026 control: ERA5 wind and local hour as input features.
@@ -30,10 +38,13 @@ local_hour_feature: false
 stats:
   scaled:
     - inputs/capacity_factor
-    - inputs/capacity_mw
     - weather/u100
     - weather/v100
     - targets/training
+  # Scaled as x / fit mean − 1, not z-scored: capacity is constant over a year
+  # of train for most groups (129 of 152), so its std is 0 there (D-039).
+  relative:
+    - inputs/capacity_mw
   target: targets/training
   # 30 days. Not set by a decision yet (M1 placeholder); M2 may revise it.
   min_history_hours: 720

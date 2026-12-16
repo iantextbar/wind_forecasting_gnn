@@ -38,15 +38,22 @@ class StatsConfig:
     Attributes:
         scaled: gold keys whose per-node mean and std are fitted (the inputs to
             z-score, and the training target for the target scale, D-039).
+        relative: gold keys scaled by their per-node fit mean instead, as
+            ``x / mean − 1``: installed capacity, which is constant over the fit
+            range for most nodes, so a z-score would divide its next step by
+            ``std_floor`` (D-039). Disjoint from ``scaled``; every mean must be
+            positive.
         target: gold key of the training target; its finite hours are a node's
             history, and its month × hour means the climatology (D-024).
         min_history_hours: a node with fewer finite fit hours of a channel than
             this takes the region's pooled statistics for it (short history).
         std_floor: lower bound of a fitted std, in the channel's unit, so a node
-            with a constant series is not divided by zero.
+            with a constant series is not divided by zero. A channel that is
+            often constant belongs in ``relative``, not here.
     """
 
     scaled: list[str]
+    relative: list[str]
     target: str
     min_history_hours: int
     std_floor: float
@@ -60,12 +67,19 @@ class ChannelStats:
         mean, std: in the channel's unit; from the region where ``fallback``.
         count: finite fit hours of the node's own series.
         fallback: True where the node's history was too short.
+        relative: scaled by ``mean`` rather than ``std`` (``StatsConfig.relative``).
     """
 
     mean: np.ndarray
     std: np.ndarray
     count: np.ndarray
     fallback: np.ndarray
+    relative: bool = False
+
+    def normalize(self, values: np.ndarray) -> np.ndarray:
+        """``values`` ``[..., N]`` in the channel's unit → the model's scale:
+        ``(x − mean) / std``, or ``x / mean − 1`` for a relative channel."""
+        return (values - self.mean) / (self.mean if self.relative else self.std)
 
 
 @dataclass(frozen=True)
@@ -76,7 +90,7 @@ class FitStats:
         fit: the gold time-index range fitted on.
         node_ids: ``[N]``, the view's order.
         channels: gold key → :class:`ChannelStats`, for every key in
-            ``StatsConfig.scaled``.
+            ``StatsConfig.scaled`` and ``StatsConfig.relative``.
         climatology: ``[12, 24, N]`` float32, mean training target (capacity
             factor) by local month (index 0 = January) and local hour.
         prevailing_from_deg: ``[N]`` float32, direction the wind blows from,
@@ -98,12 +112,18 @@ def fit_stats(view: GoldView, fit: slice, cfg: StatsConfig) -> FitStats:
     """Fit every statistic of a run on ``fit``; reads nothing outside it."""
     if not 0 <= fit.start < fit.stop <= len(view.time):
         raise ValueError(f"fit range {fit} is empty or outside gold")
+    if overlap := set(cfg.scaled) & set(cfg.relative):
+        raise ValueError(f"channels both z-scored and relative: {sorted(overlap)}")
     regions = view.nodes[REGION].to_numpy()
 
     channels = {
-        key: _channel_stats(view.array(key)[fit], regions, cfg)
-        for key in dict.fromkeys((*cfg.scaled, cfg.target))
+        key: channel_stats(
+            view.array(key)[fit], regions, cfg, relative=key in cfg.relative
+        )
+        for key in dict.fromkeys((*cfg.scaled, *cfg.relative, cfg.target))
     }
+    if bad := [k for k in cfg.relative if not (channels[k].mean > 0).all()]:
+        raise ValueError(f"relative channels need a positive fit mean: {bad}")
     target = view.array(cfg.target)[fit]
     climatology = _climatology(target, view.time[fit], regions, cfg)
     prevailing, fitted = _prevailing(view, fit)
@@ -111,7 +131,7 @@ def fit_stats(view: GoldView, fit: slice, cfg: StatsConfig) -> FitStats:
     stats = FitStats(
         fit=fit,
         node_ids=view.node_ids,
-        channels={key: channels[key] for key in cfg.scaled},
+        channels={key: channels[key] for key in (*cfg.scaled, *cfg.relative)},
         climatology=climatology,
         prevailing_from_deg=prevailing,
         prevailing_fitted=fitted,
@@ -133,10 +153,28 @@ def fit_stats(view: GoldView, fit: slice, cfg: StatsConfig) -> FitStats:
     return stats
 
 
-def _channel_stats(
-    values: np.ndarray, regions: np.ndarray, cfg: StatsConfig
+def channel_stats(
+    values: np.ndarray,
+    regions: np.ndarray,
+    cfg: StatsConfig,
+    *,
+    relative: bool = False,
 ) -> ChannelStats:
-    """Per-node mean and std of ``values`` ``[T_fit, N]``, regional where short."""
+    """Per-node mean and std of one hourly series over a fit range.
+
+    A node with fewer than ``cfg.min_history_hours`` finite hours takes the pooled
+    statistics of its region's nodes with enough history (of every such node if
+    its region has none); the std is floored at ``cfg.std_floor``.
+
+    Args:
+        values: ``[T_fit, N]``, already sliced to the fit range, in the series'
+            unit; NaN where there is no value.
+        regions: ``[N]`` region of each node.
+        relative: the channel is scaled by its mean (``StatsConfig.relative``).
+
+    Returns:
+        :class:`ChannelStats` with ``[N]`` float32 mean and std, in that unit.
+    """
     values = values.astype(np.float64)
     finite = np.isfinite(values)
     count = finite.sum(axis=0)
@@ -162,6 +200,7 @@ def _channel_stats(
         std=np.maximum(std, cfg.std_floor).astype(np.float32),
         count=count.astype(np.int64),
         fallback=fallback,
+        relative=relative,
     )
 
 
