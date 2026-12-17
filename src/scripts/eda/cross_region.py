@@ -312,7 +312,9 @@ def max_lead_test(
     ``max_abs_r``, ``lead_h`` (where it is), ``r_at_max`` (its signed value),
     ``null_q95`` (95th percentile of the null maximum) and ``p_value``; with leading
     axes, one row per leader and element (flattened, C order), plus ``element``.
-    A shift with too few common hours is NaN and left out of the null.
+    A shift with too few common hours is NaN and left out of the null. An element
+    with no observed correlation has NaN ``max_abs_r`` and ``p_value`` and a null
+    ``lead_h``; one with no finite shift has NaN ``null_q95`` and ``p_value``.
     """
     rows = []
     for sign, leader in zip((1, -1), leaders, strict=True):
@@ -328,28 +330,35 @@ def max_lead_test(
         best = np.take_along_axis(obs, where[..., None], axis=-1)[..., 0]
         at_max = np.take_along_axis(signed, where[..., None], axis=-1)[..., 0]
         exceed = (nul >= best[..., None]).sum(axis=-1)
-        p = (1 + exceed) / (1 + np.isfinite(nul).sum(axis=-1))
+        n_null = np.isfinite(nul).sum(axis=-1)
+        p = (1 + exceed) / (1 + n_null)
+        # With no finite shift the +1 terms alone would give p = 1/1, a test that
+        # was never run reported as "not significant", so p is NaN like lead_table's.
+        no_observed = best < 0
         columns = zip(
-            np.ravel(np.where(best < 0, np.nan, best)),
+            np.ravel(np.where(no_observed, np.nan, best)),
             np.ravel(where),
+            np.ravel(no_observed),
             np.ravel(at_max),
             np.ravel(q95),
-            np.ravel(np.where(best < 0, np.nan, p)),
+            np.ravel(np.where(no_observed | (n_null == 0), np.nan, p)),
             strict=True,
         )
-        for e, (m, lead, r_max, q, pv) in enumerate(columns):
+        for e, (m, lead, empty, r_max, q, pv) in enumerate(columns):
             rows.append(
                 {
                     "leader": leader,
                     "element": e,
                     "max_abs_r": float(m),
-                    "lead_h": int(lead),
+                    # argmax of an all-NaN element is index 0, not a lead.
+                    "lead_h": None if empty else int(lead),
                     "r_at_max": float(r_max),
                     "null_q95": float(q),
                     "p_value": float(pv),
                 }
             )
-    out = pl.DataFrame(rows)
+    # lead_h can be null in every row inspected, which polars would type as Null.
+    out = pl.DataFrame(rows, schema_overrides={"lead_h": pl.Int64})
 
     return out.drop("element") if observed.ndim == 1 else out
 
@@ -475,10 +484,6 @@ def fit_ridge_cv(
     """
     total = sum(folds[1:], folds[0])
     horizons = total.xy.shape[1]
-    if not src.any():
-        return np.full(horizons, np.nan), ridge_paths(total, own, src, alphas[:1])[
-            :, 0, :
-        ]
 
     # Without fixed columns their penalty is unused, and arrives as NaN from a model
     # that had no sources (a target alone in its region); NaN matches no horizon.
@@ -488,8 +493,15 @@ def fit_ridge_cv(
     coef = np.zeros((total.xx.shape[0], horizons))
     for value in np.unique(values):
         cols = np.flatnonzero(values == value)
-        sub = [horizon_columns(m, cols) for m in folds]
         whole = horizon_columns(total, cols)
+        if not src.any():
+            # No penalty to choose, but the fixed columns stay in the model: with no
+            # cross source, in-region + cross is the in-region model, not own history.
+            path = ridge_paths(whole, own, src, alphas[:1], fixed, value)
+            coef[:, cols] = path[:, 0, :]
+            continue
+
+        sub = [horizon_columns(m, cols) for m in folds]
         cv = sum(
             path_sse(m, ridge_paths(whole - m, own, src, alphas, fixed, value))
             for m in sub
