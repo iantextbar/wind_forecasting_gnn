@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
-from engine_models import Killed, kill_after, poison_at
+from engine_models import Clock, Killed, kill_after, poison_at
 
 from scripts.engine import checkpoint
 from scripts.engine.loop import NonFiniteLossError, predict, train
@@ -20,7 +20,7 @@ OVERFIT_ORIGINS, OVERFIT_EPOCHS, OVERFIT_LR = 4, 150, 1e-2
 # The loss must fall below this share of the first epoch's.
 OVERFIT_SHARE = 1e-3
 # Metrics that measure the machine, not the training: they differ between runs.
-TIMING = {"samples_per_s", "epoch_seconds", "peak_memory_mb"}
+TIMING = {"samples_per_s", "epoch_seconds", "peak_rss_mb", "peak_memory_mb"}
 
 
 def logs(tracker: LogTracker) -> list[tuple[int, dict[str, float]]]:
@@ -203,19 +203,6 @@ def test_resume_after_a_kill_is_identical(
     assert (result.epochs, result.best_epoch) == (expected.epochs, expected.best_epoch)
 
 
-class Clock:
-    """Fake minutes: one passes per training step."""
-
-    def __init__(self) -> None:
-        self.now = 0.0
-
-    def tick(self, batch) -> None:
-        self.now += 60.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
 def test_checkpoints_every_epoch_and_every_checkpoint_minutes(
     tmp_path, monkeypatch, make_model, engine_source, engine_origins, trainer_cfg
 ):
@@ -376,11 +363,12 @@ def test_the_tracker_receives_loss_rate_throughput_and_memory(
             "lr",
             "samples_per_s",
             "epoch_seconds",
-            "peak_memory_mb",
+            "peak_rss_mb",  # the CPU's; a GPU logs peak_memory_mb
         } <= set(metrics)
+        assert "peak_memory_mb" not in metrics
         assert all(math.isfinite(v) for v in metrics.values())
         assert metrics["lr"] == 2e-3
-        assert metrics["samples_per_s"] > 0 and metrics["peak_memory_mb"] > 0
+        assert metrics["samples_per_s"] > 0 and metrics["peak_rss_mb"] > 0
     assert [m for _, m in logged] == result.history
     summary = [e["values"] for kind, e in tracker.events if kind == "summary"]
     assert summary == [

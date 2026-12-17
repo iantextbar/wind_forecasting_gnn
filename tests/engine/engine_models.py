@@ -83,3 +83,32 @@ def poison_at(call: int, model: TinyForecaster) -> Callable[[Batch], None]:
                 model.linear.bias.fill_(float("nan"))
 
     return hook
+
+
+def poison_gradient_at(call: int, model: TinyForecaster) -> Callable[[Batch], None]:
+    """A training-forward hook that turns the weight's gradient into NaN, once, at
+    its ``call``-th call: the loss of that step stays finite."""
+    calls = 0
+
+    def hook(batch: Batch) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == call:
+            handle = model.linear.weight.register_hook(
+                lambda grad: (handle.remove(), torch.full_like(grad, float("nan")))[1]
+            )
+
+    return hook
+
+
+class Clock:
+    """Fake minutes: one passes per training step (``tick`` as a forward hook)."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def tick(self, batch: Batch) -> None:
+        self.now += 60.0
+
+    def __call__(self) -> float:
+        return self.now

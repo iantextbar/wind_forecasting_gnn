@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -55,12 +56,14 @@ def load(path: Path) -> dict[str, Any] | None:
     On the CPU because random-number states must be CPU tensors; weights and
     optimizer states move to their parameters' device as they are loaded.
 
-    Read with ``weights_only=False``: a resume state holds Python and NumPy
-    random-number states and scheduler fields (a ``Counter``) that the weights-only
-    reader refuses. The run reads only files it wrote itself, in its own run folder.
+    Read with ``weights_only=True``, so a file replaced in a shared run folder
+    (Drive) cannot run code when a run resumes. The state holds only tensors,
+    plain Python values (``seed.rng_state`` keeps NumPy's as lists) and the
+    ``Counter`` that schedulers like ``MultiStepLR`` keep, which is allowed.
     """
     path = Path(path)
     if not path.exists():
         return None
 
-    return torch.load(path, map_location="cpu", weights_only=False)
+    with torch.serialization.safe_globals([Counter]):
+        return torch.load(path, map_location="cpu", weights_only=True)

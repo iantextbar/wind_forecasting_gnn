@@ -60,7 +60,7 @@ def rng_state(generator: torch.Generator) -> dict[str, Any]:
     CUDA generators, and the shuffling ``generator``."""
     state = {
         "python": random.getstate(),
-        "numpy": np.random.get_state(),
+        "numpy": _numpy_state(),
         "torch": torch.get_rng_state(),
         "shuffle": generator.get_state(),
     }
@@ -73,8 +73,23 @@ def rng_state(generator: torch.Generator) -> dict[str, Any]:
 def set_rng_state(state: dict[str, Any], generator: torch.Generator) -> None:
     """Restore what :func:`rng_state` returned, ``generator`` included."""
     random.setstate(state["python"])
-    np.random.set_state(state["numpy"])
+    np.random.set_state(_numpy_tuple(state["numpy"]))
     torch.set_rng_state(state["torch"])
     generator.set_state(state["shuffle"])
     if "cuda" in state and torch.cuda.is_available():
         torch.cuda.set_rng_state_all(state["cuda"])
+
+
+def _numpy_state() -> tuple[Any, ...]:
+    """NumPy's generator state with its key array as a list: plain Python values,
+    so a checkpoint can be read without unpickling arbitrary objects."""
+    name, keys, position, has_gauss, cached = np.random.get_state()
+
+    return name, keys.tolist(), position, has_gauss, cached
+
+
+def _numpy_tuple(state: tuple[Any, ...]) -> tuple[Any, ...]:
+    """The inverse of :func:`_numpy_state`: the form ``np.random.set_state`` takes."""
+    name, keys, position, has_gauss, cached = state
+
+    return name, np.asarray(keys, dtype=np.uint32), position, has_gauss, cached

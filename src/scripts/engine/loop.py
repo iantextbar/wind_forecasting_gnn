@@ -18,6 +18,7 @@ Nothing here depends on which model trains: a model is a
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import resource
@@ -31,6 +32,7 @@ from typing import Any
 import numpy as np
 import torch
 from hydra.utils import instantiate
+from omegaconf import OmegaConf
 from torch import Tensor, nn
 from torch.optim import AdamW, Optimizer
 from torch.optim.lr_scheduler import LRScheduler, ReduceLROnPlateau
@@ -52,10 +54,26 @@ BYTES_PER_MB = 2**20
 MIN_SECONDS = 1e-9
 # Linux reports a process's peak resident memory (ru_maxrss) in KiB.
 KIB_PER_MB = 2**10
+# The trainer settings that make a run what it is: ``last.pt`` records them, and a
+# resume under others would carry on a different run (the optimizer's restored
+# state would silently overrule a new ``lr``, and ``progress.step`` counts batches
+# of the old ``batch_size``). ``checkpoint_minutes``, ``precision`` and
+# ``require_bf16`` may change between resumes: they do not alter what is learned.
+SETUP_KEYS = (
+    "batch_size",
+    "lr",
+    "weight_decay",
+    "grad_clip_norm",
+    "max_epochs",
+    "patience",
+    "fixed_epochs",
+)
+HASH_DIGITS = 12
 
 
 class NonFiniteLossError(FloatingPointError):
-    """A loss became NaN or infinite; the message names where."""
+    """A loss, a gradient or the weights became NaN or infinite; the message names
+    where."""
 
 
 @dataclass
@@ -228,7 +246,8 @@ class _Trainer:
         }
         if self.select is not None:
             metrics["val_loss"] = self._validate(epoch)
-        metrics["peak_memory_mb"] = _peak_memory_mb(self.device)
+        key, peak = peak_memory(self.device)
+        metrics[key] = peak
 
         self._select(epoch, metrics.get("val_loss"))
         if self.scheduler is not None:
@@ -293,11 +312,25 @@ class _Trainer:
                 f"training loss is {total} at epoch {epoch}, step {step}"
             )
 
+        # No scored cell: the gradient is zero, but AdamW would still apply its
+        # momentum and weight decay, moving the weights on a batch with no signal.
+        if count == 0:
+            logger.debug("epoch %d, step %d: no scored cell, step skipped", epoch, step)
+            return total, 0
+
         self.optimizer.zero_grad(set_to_none=True)
         self.scaler.scale(terms.mean).backward()
-        if self.cfg.grad_clip_norm is not None:
-            self.scaler.unscale_(self.optimizer)
-            nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg.grad_clip_norm)
+        self.scaler.unscale_(self.optimizer)
+        norm = nn.utils.clip_grad_norm_(
+            self.model.parameters(), self.cfg.grad_clip_norm or math.inf
+        )
+        # A finite loss can have a non-finite gradient, and AdamW would write it
+        # into the weights. The fp16 scaler drops such a step and lowers its scale
+        # itself (routine there); in bf16 and fp32 nothing else would catch it.
+        if not self.scaler.is_enabled() and not torch.isfinite(norm):
+            raise NonFiniteLossError(
+                f"gradient norm is {norm.item()} at epoch {epoch}, step {step}"
+            )
         self.scaler.step(self.optimizer)
         self.scaler.update()
 
@@ -356,7 +389,9 @@ class _Trainer:
         disagree: a kill between the writes leaves a ``last.pt`` that rewrites
         ``best.pt`` on resume.
         """
+        self._check_finite_weights()
         state = {
+            "setup": self._setup(),
             "model": self.model.state_dict(),
             "optimizer": self.optimizer.state_dict(),
             "scheduler": None
@@ -371,6 +406,52 @@ class _Trainer:
         checkpoint.save_atomic(state, self.folder / checkpoint.LAST)
         self._export_best()
         self.saved_at = self.clock()
+
+    def _check_finite_weights(self) -> None:
+        """Refuse to overwrite ``last.pt`` with weights that cannot be resumed from:
+        every resume would load them and fail at its first step."""
+        if all(torch.isfinite(p).all() for p in self.model.parameters()):
+            return
+
+        progress = self.progress
+        where = (
+            f"at epoch {progress.epoch + 1}, step {progress.step}"
+            if progress.step
+            else f"at the end of epoch {progress.epoch}"
+        )
+        raise NonFiniteLossError(
+            f"model weights are not finite {where}; last.pt keeps the last finite state"
+        )
+
+    def _setup(self) -> dict[str, Any]:
+        """What this run is, as saved in ``last.pt`` (``SETUP_KEYS``, the loss and
+        scheduler nodes, and which origins it trains and selects on)."""
+        setup = {key: getattr(self.cfg, key) for key in SETUP_KEYS}
+        setup["loss"] = _plain(self.cfg.loss)
+        setup["scheduler"] = _plain(self.cfg.scheduler)
+        setup["fit_origins"] = _describe(self.fit)
+        setup["select_origins"] = (
+            None if self.select is None else _describe(self.select)
+        )
+
+        return setup
+
+    def _check_setup(self, saved: dict[str, Any] | None) -> None:
+        """Raise unless ``last.pt`` was written by a run set up as this one."""
+        now = self._setup()
+        if saved is None:
+            raise ValueError(
+                f"{self.folder / checkpoint.LAST} has no setup record: it was "
+                "written by another version of the engine"
+            )
+        if differs := [key for key in now if saved.get(key) != now[key]]:
+            changes = "; ".join(
+                f"{key}: was {saved.get(key)!r}, now {now[key]!r}" for key in differs
+            )
+            raise ValueError(
+                f"{self.folder} was started under another config ({changes}); "
+                "resume with the same one, or use a new run folder"
+            )
 
     def _export_best(self) -> None:
         checkpoint.save_atomic(
@@ -391,6 +472,7 @@ class _Trainer:
             )
             return
 
+        self._check_setup(state.get("setup"))
         self.model.load_state_dict(state["model"])
         self.optimizer.load_state_dict(state["optimizer"])
         if self.scheduler is not None:
@@ -447,6 +529,22 @@ def _check_origins(
     return fit, select
 
 
+def _plain(node: Any) -> Any:
+    """A config node as plain Python values, so two of them compare by value."""
+    return (
+        OmegaConf.to_container(node, resolve=True)
+        if OmegaConf.is_config(node)
+        else node
+    )
+
+
+def _describe(origins: np.ndarray) -> str:
+    """How many origins, and a hash of them: the same set in the same order."""
+    digest = hashlib.sha256(np.ascontiguousarray(origins, dtype=np.int64).tobytes())
+
+    return f"{len(origins)} origins, sha256 {digest.hexdigest()[:HASH_DIGITS]}"
+
+
 def _device(model: nn.Module) -> torch.device:
     """The device of the model's parameters."""
     parameter = next(model.parameters(), None)
@@ -492,10 +590,17 @@ def _cpu_copy(weights: Mapping[str, Tensor]) -> dict[str, Tensor]:
     }
 
 
-def _peak_memory_mb(device: torch.device) -> float:
-    """Peak memory (MB): on a GPU, allocated by torch since the epoch started;
-    on the CPU, the process's peak resident memory since it started (Linux)."""
-    if device.type == "cuda":
-        return torch.cuda.max_memory_allocated(device) / BYTES_PER_MB
+def peak_memory(device: torch.device) -> tuple[str, float]:
+    """The tracker key and value (MB) of the epoch's peak memory.
 
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / KIB_PER_MB
+    The two are not the same quantity, so they do not share a key: on a GPU,
+    ``peak_memory_mb`` is what torch allocated since the epoch started; on the
+    CPU, ``peak_rss_mb`` is the process's peak resident memory since it started
+    (Linux), which never falls and includes everything else the process holds.
+    """
+    if device.type == "cuda":
+        return "peak_memory_mb", torch.cuda.max_memory_allocated(device) / BYTES_PER_MB
+
+    return "peak_rss_mb", resource.getrusage(
+        resource.RUSAGE_SELF
+    ).ru_maxrss / KIB_PER_MB
