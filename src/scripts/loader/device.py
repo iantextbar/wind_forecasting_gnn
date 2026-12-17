@@ -19,6 +19,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
+from scripts.gold.channels import published_by_now
 from scripts.loader.calendar import ENCODING_NAMES, encodings
 from scripts.loader.features import FeatureSource, feature_groups
 from scripts.loader.fit import CAPACITY, LoaderFit, check_roles
@@ -119,7 +120,7 @@ def to_device(
     target = view.array(cfg.stats.target)
     target_mask = np.isfinite(target)
     capacity = capacity_known(view.array(CAPACITY), fitted.capacity_mw)
-    published = np.logical_or.accumulate(np.isfinite(view.array(CAPACITY)), axis=0)
+    published = published_by_now(np.isfinite(view.array(CAPACITY)))
 
     def tensor(array: np.ndarray, dtype: torch.dtype) -> Tensor:
         # On the CPU a tensor shares its array's memory: the view's arrays are

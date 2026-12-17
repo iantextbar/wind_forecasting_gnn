@@ -107,20 +107,94 @@ def capacity_history_names(half_lives_hours: Sequence[int]) -> tuple[str, ...]:
     )
 
 
-def _trailing_max(values: np.ndarray, hours: int) -> np.ndarray:
-    """``[T, N]``: the maximum of rows max(0, t − hours + 1) … t of ``values``."""
-    out, span = values.copy(), 1
-    while span < hours:
-        # Each pass widens the window by up to its current width.
-        step = min(span, hours - span)
-        out[step:] = np.maximum(out[step:], out[:-step])
-        span += step
+@dataclass(frozen=True)
+class _Levels:
+    """A capacity series split into lasting levels and excursions from them,
+    ``[T, N]`` each.
 
-    return out
+    Attributes:
+        known: MW the history reads: the capacity, or the held level while the
+            capacity is below it.
+        held: MW of the level held at each hour.
+        rising: the capacity is above the held level and has not been for long
+            enough to move it.
+        reverted: a rise ended at this hour without having moved the level.
+    """
+
+    known: np.ndarray
+    held: np.ndarray
+    rising: np.ndarray
+    reverted: np.ndarray
+
+
+def _levels(carried: np.ndarray, started: np.ndarray, dip_hours: int) -> _Levels:
+    """Follow the held level of ``[T, N]`` carried-forward capacity (MW).
+
+    The level starts at a node's first capacity and moves once the capacity has
+    stayed above it, or below it, for more than ``dip_hours`` hours in a row, to
+    the nearest value of that run: the level the capacity kept to throughout.
+    Causal: hour t reads hours ≤ t only.
+    """
+    hours, nodes = carried.shape
+    first = started.copy()
+    first[1:] &= ~started[:-1]
+
+    known, held_at = np.empty((hours, nodes)), np.empty((hours, nodes))
+    rising = np.zeros((hours, nodes), bool)
+    reverted = np.zeros((hours, nodes), bool)
+    held, nearest = np.zeros(nodes), np.zeros(nodes)
+    above, below = np.zeros(nodes, int), np.zeros(nodes, int)
+    for t in range(hours):
+        now = carried[t]
+        held = np.where(first[t], now, held)
+        up, down = started[t] & (now > held), started[t] & (now < held)
+
+        reverted[t] = (above > 0) & ~up
+        fresh = (up & (above == 0)) | (down & (below == 0))
+        nearest = np.where(
+            fresh, now, np.where(up, np.minimum(nearest, now), np.maximum(nearest, now))
+        )
+        above, below = np.where(up, above + 1, 0), np.where(down, below + 1, 0)
+
+        moved = (above > dip_hours) | (below > dip_hours)
+        held = np.where(moved, nearest, held)
+        above[moved], below[moved] = 0, 0
+
+        known[t] = np.maximum(now, held)
+        held_at[t] = held
+        rising[t] = above > 0
+
+    return _Levels(known=known, held=held_at, rising=rising, reverted=reverted)
+
+
+def _moving_average(
+    levels: _Levels, started: np.ndarray, half_life_hours: int
+) -> np.ndarray:
+    """``[T, N]`` exponential moving average of ``levels.known`` (MW).
+
+    A second average runs without the rise in progress and replaces the first if
+    that rise ends before it has lasted: otherwise a spike would stay in the
+    average and its end would read as a drop.
+    """
+    # A weight of 1 until a node has published restarts the average at each of
+    # those hours, so it starts at the first real capacity.
+    weight = np.ones_like(levels.known)
+    weight[1:] = np.where(started[:-1], 1.0 - 0.5 ** (1.0 / half_life_hours), 1.0)
+
+    average = np.empty_like(levels.known)
+    level = without = np.zeros(levels.known.shape[1])
+    for t, known in enumerate(levels.known):
+        level = np.where(levels.reverted[t], without, level)
+        level = level + weight[t] * (known - level)
+        without = without + weight[t] * (levels.held[t] - without)
+        without = np.where(levels.rising[t], without, level)
+        average[t] = level
+
+    return average
 
 
 def capacity_history(
-    capacity: np.ndarray, half_lives_hours: Sequence[int], *, dip_hours: int = 1
+    capacity: np.ndarray, half_lives_hours: Sequence[int], *, dip_hours: int = 0
 ) -> np.ndarray:
     """``[T, N, K + 1]`` float32 capacity history from ``[T, N]`` capacity (MW,
     NaN where a node publishes none): K ``capacity / EMA − 1``, then the history
@@ -135,11 +209,13 @@ def capacity_history(
     says how far to trust it; a node already publishing when gold begins is not
     new and reads 1 throughout.
 
-    Both read the highest capacity of the last ``dip_hours`` hours (1: the
-    capacity itself). ``capacity_mw`` counts only the members that published, and
-    ONS at times republishes a lower value for days or a month; without this,
-    the return to the old level would read as new capacity. A drop that lasts is
-    seen ``dip_hours`` − 1 hours late.
+    ``dip_hours`` is the longest excursion that is not a change of level (0:
+    every change is one). ``capacity_mw`` counts only the members that
+    published, and ONS at times republishes another value for days or a month.
+    A dip that short, and the return from it, read as no change. A rise is seen
+    at once, but if it ends that soon it is not held and leaves nothing in the
+    averages. A drop that lasts is seen ``dip_hours`` hours late, later if it
+    comes in steps.
 
     Computed once over gold's whole axis, from each node's first published
     capacity on, and causal: row t uses rows ≤ t only (the latest capacity is
@@ -151,30 +227,23 @@ def capacity_history(
         return np.empty((*capacity.shape, 0), np.float32)
     if min(half_lives_hours) < 1:
         raise ValueError(f"half-lives {list(half_lives_hours)} must be ≥ 1 hour")
-    if dip_hours < 1:
-        raise ValueError(f"dip_hours {dip_hours} must be ≥ 1")
+    if dip_hours < 0:
+        raise ValueError(f"dip_hours {dip_hours} must be ≥ 0")
 
-    hours, nodes = capacity.shape
+    hours = capacity.shape[0]
     index = np.arange(hours)[:, None]
     latest = np.maximum.accumulate(np.where(np.isfinite(capacity), index, -1), axis=0)
     started = latest >= 0
     carried = np.take_along_axis(capacity, np.maximum(latest, 0), axis=0)
-    level_known = _trailing_max(np.where(started, carried, -np.inf), dip_hours)
     # 1.0 stands in before the first capacity: those hours are zeroed below.
-    known = np.where(started, level_known, 1.0).astype(np.float64)
+    levels = _levels(np.where(started, carried, 1.0), started, dip_hours)
 
-    channels = []
-    for half_life in half_lives_hours:
-        # A weight of 1 until a node has published restarts the average at each
-        # of those hours, so it starts at the first real capacity.
-        weight = np.ones_like(known)
-        weight[1:] = np.where(started[:-1], 1.0 - 0.5 ** (1.0 / half_life), 1.0)
-        average = np.empty_like(known)
-        level = np.zeros(nodes)
-        for t in range(hours):
-            level += weight[t] * (known[t] - level)
-            average[t] = level
-        channels.append(np.where(started, known / average - 1.0, 0.0))
+    channels = [
+        np.where(
+            started, levels.known / _moving_average(levels, started, half_life) - 1, 0.0
+        )
+        for half_life in half_lives_hours
+    ]
 
     first = np.where(started.any(axis=0), np.argmax(started, axis=0), hours)
     length = np.clip(index - first[None, :], 0, None) * started

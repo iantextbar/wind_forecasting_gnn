@@ -189,11 +189,15 @@ def test_a_dev_epoch_is_fast_on_cpu(real_store, real_config, dev_list, compose_p
     cfg = compose_probe("run=dev")
     run, trainer = cfg.run, cfg.trainer
     ranges = run_ranges(view, "dev", fit_last_hours=run.fit_last_hours)
-    source = GoldSource.build(
-        view, fit_loader(view, ranges.fit, real_config), real_config
-    )
+    fitted = fit_loader(view, ranges.fit, real_config)
+    source = GoldSource.build(view, fitted, real_config)
     starts = origins(
-        view, ranges.fit, real_config.lookback, real_config.horizon, require_target=True
+        view,
+        ranges.fit,
+        real_config.lookback,
+        real_config.horizon,
+        require_target=True,
+        scale=fitted.target_scale(),
     )
     generator = torch.Generator().manual_seed(run.seed)
 

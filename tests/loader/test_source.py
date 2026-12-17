@@ -40,7 +40,9 @@ def _garbage(hours: slice, keys: set[str] | None = None):
     return transform
 
 
-def test_batches_have_the_contract_shapes(tune_source, tune_ranges, synthetic_view):
+def test_batches_have_the_contract_shapes(
+    tune_source, tune_fit, tune_ranges, synthetic_view
+):
     dims = tune_source.dims
     starts = origins(
         synthetic_view,
@@ -48,6 +50,7 @@ def test_batches_have_the_contract_shapes(tune_source, tune_ranges, synthetic_vi
         dims.lookback,
         dims.horizon,
         require_target=True,
+        scale=tune_fit.target_scale(),
     )
     batches = list(tune_source.batches(starts, 64, shuffle=False, generator=None))
 
