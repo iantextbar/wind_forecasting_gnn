@@ -6,7 +6,7 @@
 |---|---|---|
 | M0 decisions | `model` | `Done` 2026-12-15 |
 | M1 foundation | `model-foundation` | `Done` 2026-12-15 (PR #13) |
-| M2 loader | `model-loader` | `Done` 2026-12-16 (PRs #16, #17, merged into `main` by mistake; `model` brought up to date with `main` the same day) |
+| M2 loader | `model-loader` | `Done` 2026-12-16 (PRs #16, #17, merged into `main` by mistake and brought into `model` the same day; review fixes in PR #20) |
 | M3 edge builders and decays | `model-edges` | `Done` 2026-12-16 (PR #18) |
 | M4 training engine | `model-train` | `Not started` |
 | M5 evaluation, M7 fitted baselines | `model-eval` | `Not started` |
@@ -57,6 +57,12 @@ These components are built in **parallel sessions**, one per branch (§F), start
   - *Real gold:* persistence through the loader reproduces gold S4 within 1e-5. Full gold on the device takes 381.9 MB (44,568 h × 152 nodes × 10 channels, budget 512 MB). A dev epoch is 8,748 origins in 274 batches on CPU, 0.38 s (budget 10 s). The dev list composes with its rule (D-012).
   - *Capacity history (D-039):* capacity is scaled as `x / fit mean − 1`, not z-scored: a z-score put a later step at 3 × 10⁵ on real gold. Two EMA channels (4 and 12 weeks) and a history length are causal (a truncation test) and drop no origin. A short-history group borrows its target statistics in capacity factor, and an MW target before its first capacity is masked.
   - *Code reviews:* the post-merge review found six things, fixed in 7d1a79c: non-input keys in `data.inputs` could skip the ERA5 lag, MW statistics for short-history groups, targets before a group's first capacity, empty origins, groups publishing at gold's start, and dips read as new capacity. The input groups now sit behind one interface (`loader/features.py`). Later components follow it: a new input group is a class there, not a branch in `device.py`.
+  - *Second review* (of #17), fixed in PR #20 (`uv run pytest`: 873 passed, 1 skipped, real gold included):
+    - the capacity history's trailing maximum held a 24 h spike at `CJU_PISBA` for a month. A level now moves only after capacity has stayed above or below it for more than `capacity_history_dip_hours`, and a shorter rise leaves nothing in the averages. On real gold 0.26% of node-hours move by more than 0.01;
+    - `mw_node_z` could produce training batches with every target masked, so training origins now depend on the target scale;
+    - `targets/measured` could be fitted on through `stats.scaled` or `stats.relative`, now refused;
+    - checked, no change: capacity rises in gold's first week look like real commissioning (the member publishes throughout, and the steps are whole multiples of the turbine rating).
+  - **For M6:** select training origins with `origins(..., require_target=True, scale=fitted.target_scale())`. Without `scale` it raises.
   - *Process:* PRs of this stage go into `model`, not `main` (#16 and #17 went into `main` by mistake and were fast-forwarded into `model`). A branch opened before this (M3, `model-edges`) merges `model` before its PR.
 
 **Out of scope (phase 7):** the wind-conditioned decay (it plugs in as a class and a YAML), per-hour propagation, weather nodes (D-019), back-trajectories (D-036). StemGNN and FourierGNN are gated on D-025 (M9c).
@@ -304,7 +310,7 @@ Exit:
 - **Synthetic gold:** passes `verify()`, and its lead shows: the upwind→downwind lagged correlation is above the reverse.
 - **Ranges and origins:**
   - the boundary rule holds;
-  - training origins have a finite training target;
+  - training origins have a finite training target that the target scale is defined for;
   - evaluation keeps every origin;
   - refit merges train and validation;
   - the test range is refused without `final` plus `allow_test`.
@@ -331,7 +337,8 @@ Exit:
 - **Capacity history (D-039, `model-capacity`):**
   - capacity is scaled as `x / fit mean − 1`, never as a z-score: on real gold, a z-score put a later capacity step at 3 × 10⁵, because 129 of 152 groups have a constant capacity over a dev fit range;
   - the EMA channels and the history length read hours ≤ t only (a truncation test), are finite, and drop no origin: a late node reads 0 until it publishes;
-  - a step shows as a jump in `capacity / EMA − 1`, fading at the half-life (`tests/loader/test_capacity_history.py`).
+  - a step shows as a jump in `capacity / EMA − 1`, fading at the half-life (`tests/loader/test_capacity_history.py`);
+  - an excursion of at most `capacity_history_dip_hours` is not a change of level: a dip reads as no change, and a rise leaves nothing once it ends (`tests/loader/test_review_fixes.py`).
 - **Dev list (D-012):** about 20 RN → CE groups with train history, pairs 100–300 km apart. It is committed in `conf/data/nodes/dev.yaml` with its selection rule and output.
 - A dev epoch's batches take under 10 s on CPU, and full gold on the device takes ≤ 0.5 GB.
 
