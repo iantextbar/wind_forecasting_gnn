@@ -154,14 +154,22 @@ def origins(
     ahead = counts[local + horizon + 1] > counts[local + 1]
 
     published = published_by_now(np.isfinite(view.array(CAPACITY)))
-    with_target = (ahead & scale.defined(published[candidates])).any(axis=1)
+    defined = scale.defined(published[candidates])
+    with_target = (ahead & defined).any(axis=1)
 
     kept = candidates[with_target]
-    logger.debug(
-        "origins %s: %d of %d have a training target",
+    # What the scale takes away is logged, so that runs on different scales show
+    # that they train on different targets (an MW run drops targets of nodes that
+    # have not yet published a capacity).
+    logger.info(
+        "origins %s, target scale %s: %d of %d have a training target; %d "
+        "(origin, node) pairs with a finite target ahead are masked for lack of a "
+        "published capacity",
         _span(part),
+        scale.name,
         kept.size,
         candidates.size,
+        int((ahead & ~defined).sum()),
     )
     return kept
 

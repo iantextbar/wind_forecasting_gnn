@@ -334,3 +334,22 @@ def test_training_origins_need_the_target_scale(synthetic_view):
         origins(
             synthetic_view, synthetic_view.split("train"), 24, 6, require_target=True
         )
+
+
+def test_the_targets_a_scale_masks_are_logged(one_late_node, data_config, caplog):
+    cfg = replace(data_config, target_scale="mw_node_z")
+    fitted = fit_loader(one_late_node, one_late_node.split("train"), cfg)
+
+    with caplog.at_level("INFO", logger="scripts.loader.ranges"):
+        origins(
+            one_late_node,
+            one_late_node.split("train"),
+            cfg.lookback,
+            cfg.horizon,
+            require_target=True,
+            scale=fitted.target_scale(),
+        )
+
+    assert "mw_node_z" in caplog.text
+    assert "masked for lack of a published capacity" in caplog.text
+    assert " 0 (origin, node) pairs" not in caplog.text
