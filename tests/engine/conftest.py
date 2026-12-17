@@ -15,7 +15,7 @@ from omegaconf import DictConfig, OmegaConf
 
 from scripts.conf import compose
 from scripts.engine.seed import seed_everything
-from scripts.loader.fit import fit_loader
+from scripts.loader.fit import LoaderFit, fit_loader
 from scripts.loader.ranges import origins
 from scripts.loader.source import GoldSource
 
@@ -56,21 +56,38 @@ def engine_cfg() -> DictConfig:
 
 
 @pytest.fixture(scope="session")
-def engine_source(synthetic_view, tune_ranges, engine_cfg) -> GoldSource:
+def engine_fit(synthetic_view, tune_ranges, engine_cfg) -> LoaderFit:
     data = OmegaConf.to_object(engine_cfg.data)
-    fitted = fit_loader(synthetic_view, tune_ranges.fit, data)
 
-    return GoldSource.build(synthetic_view, fitted, data)
+    return fit_loader(synthetic_view, tune_ranges.fit, data)
 
 
 @pytest.fixture(scope="session")
-def engine_origins(synthetic_view, tune_ranges) -> dict[str, np.ndarray]:
+def engine_source(synthetic_view, engine_fit, engine_cfg) -> GoldSource:
+    data = OmegaConf.to_object(engine_cfg.data)
+
+    return GoldSource.build(synthetic_view, engine_fit, data)
+
+
+@pytest.fixture(scope="session")
+def engine_origins(synthetic_view, tune_ranges, engine_fit) -> dict[str, np.ndarray]:
     """The first fit and select origins of the tune ranges."""
+    scale = engine_fit.target_scale()
     fit = origins(
-        synthetic_view, tune_ranges.fit, LOOKBACK, HORIZON, require_target=True
+        synthetic_view,
+        tune_ranges.fit,
+        LOOKBACK,
+        HORIZON,
+        require_target=True,
+        scale=scale,
     )
     select = origins(
-        synthetic_view, tune_ranges.select, LOOKBACK, HORIZON, require_target=True
+        synthetic_view,
+        tune_ranges.select,
+        LOOKBACK,
+        HORIZON,
+        require_target=True,
+        scale=scale,
     )
 
     return {"fit": fit[:FIT_ORIGINS], "select": select[:SELECT_ORIGINS]}
