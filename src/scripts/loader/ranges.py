@@ -8,11 +8,15 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
+from scripts.gold.channels import published_by_now
 from scripts.loader.view import GoldView
+
+if TYPE_CHECKING:
+    from scripts.loader.transforms import TargetScale
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +24,7 @@ Mode = Literal["dev", "tune", "final"]
 MODES: tuple[str, ...] = ("dev", "tune", "final")
 TRAIN, VALIDATION, TEST = "train", "validation", "test"
 TRAINING_TARGET = "targets/training"
+CAPACITY = "inputs/capacity_mw"
 
 
 class TestSetLocked(PermissionError):
@@ -103,6 +108,7 @@ def origins(
     horizon: int,
     *,
     require_target: bool,
+    scale: TargetScale | None = None,
 ) -> np.ndarray:
     """``[O]`` int64 gold time indices of the forecast origins inside ``part``.
 
@@ -114,13 +120,24 @@ def origins(
       (D-023) can reach k hours further back: ``transforms.lagged`` shifts the
       array and leaves NaN there, so it never wraps to gold's last hours;
     - with ``require_target`` (training), at least one node of the view has a
-      finite training target among T + 1 … T + H (D-008). Evaluation passes
-      False and keeps every origin; the masks decide what is scored.
+      finite training target among T + 1 … T + H (D-008) that ``scale`` is defined
+      for at T: the targets ``GoldSource`` leaves unmasked, so no training batch
+      is without one. Evaluation passes False and keeps every origin; the masks
+      decide what is scored.
+
+    Args:
+        scale: the run's fitted target scale, with numpy arrays
+            (``LoaderFit.target_scale``); required with ``require_target``.
     """
     if lookback < 1 or horizon < 1:
         raise ValueError(f"lookback {lookback} and horizon {horizon} must be ≥ 1")
     if part.step not in (None, 1):
         raise ValueError(f"part {part} must be contiguous")
+    if require_target and scale is None:
+        raise ValueError(
+            "training origins depend on the target scale: pass "
+            "scale=fitted.target_scale()"
+        )
 
     first = max(part.start, lookback - 1)
     last = part.stop - 1 - horizon
@@ -128,13 +145,16 @@ def origins(
     if not require_target or not candidates.size:
         return candidates
 
-    # Hours with any finite target; then, per origin, whether any of the next H
-    # hours has one: a difference of running counts.
-    hours = view.array(TRAINING_TARGET)[part.start : part.stop]
-    present = np.isfinite(hours).any(axis=1)
-    counts = np.concatenate([[0], np.cumsum(present)])
+    # Per origin and node, whether any of the next H hours has a finite target:
+    # a difference of running counts.
+    present = np.isfinite(view.array(TRAINING_TARGET)[part.start : part.stop])
+    counts = np.zeros((present.shape[0] + 1, present.shape[1]), np.int64)
+    np.cumsum(present, axis=0, out=counts[1:])
     local = candidates - part.start
-    with_target = counts[local + horizon + 1] - counts[local + 1] > 0
+    ahead = counts[local + horizon + 1] > counts[local + 1]
+
+    published = published_by_now(np.isfinite(view.array(CAPACITY)))
+    with_target = (ahead & scale.defined(published[candidates])).any(axis=1)
 
     kept = candidates[with_target]
     logger.debug(

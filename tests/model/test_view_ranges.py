@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from scripts.loader.ranges import TestSetLocked, origins, run_ranges
+from scripts.loader.transforms import CfNodeZ
 from scripts.loader.view import GoldView
 
 LOOKBACK, HORIZON = 24, 12
@@ -119,7 +120,8 @@ def test_training_origins_have_a_finite_target(make_gold):
     train = view.split("train")
     every = origins(view, train, LOOKBACK, HORIZON, require_target=False)
 
-    kept = origins(view, train, LOOKBACK, HORIZON, require_target=True)
+    scale = CfNodeZ(mean=np.zeros(1), std=np.ones(1))
+    kept = origins(view, train, LOOKBACK, HORIZON, require_target=True, scale=scale)
 
     targets = view.array("targets/training")
     finite = np.array(

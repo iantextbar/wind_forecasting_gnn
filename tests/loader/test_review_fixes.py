@@ -10,6 +10,7 @@ import torch
 
 from scripts.loader.device import to_device
 from scripts.loader.fit import fit_loader
+from scripts.loader.ranges import origins
 from scripts.loader.transforms import MwNodeZ, capacity_history
 from scripts.loader.view import GoldView
 
@@ -183,7 +184,7 @@ def _history(capacity: np.ndarray) -> np.ndarray:
     return capacity_history(capacity[:, None], [48], dip_hours=DIP_HOURS)[:, 0, 0]
 
 
-@pytest.mark.parametrize("duration", [1, DIP_HOURS - 1])
+@pytest.mark.parametrize("duration", [1, DIP_HOURS])
 def test_a_dip_and_its_recovery_read_as_no_change(duration):
     capacity = np.full(600, 100.0)
     capacity[300 : 300 + duration] = 75.0
@@ -197,8 +198,8 @@ def test_a_drop_that_lasts_is_seen_after_the_window():
 
     history = _history(capacity)
 
-    np.testing.assert_allclose(history[: 300 + DIP_HOURS - 1], 0.0, atol=1e-6)
-    assert history[300 + DIP_HOURS - 1] < -0.2
+    np.testing.assert_allclose(history[: 300 + DIP_HOURS], 0.0, atol=1e-6)
+    assert history[300 + DIP_HOURS] < -0.2
 
 
 def test_capacity_above_the_previous_level_is_seen_at_once():
@@ -230,3 +231,106 @@ def test_empty_origins_yield_no_batch(tune_source, shuffle):
     empty = np.array([], dtype=np.int64)
 
     assert list(tune_source.batches(empty, 8, shuffle=shuffle, generator=None)) == []
+
+
+# --- a temporary rise is not held (review of PR #17) ------------------------------
+
+
+@pytest.mark.parametrize("duration", [1, DIP_HOURS])
+def test_a_rise_that_ends_leaves_nothing_behind(duration):
+    capacity = np.full(600, 100.0)
+    capacity[300 : 300 + duration] = 130.0
+
+    history = _history(capacity)
+
+    assert history[300] > 0.25  # seen at once, while it lasts
+    np.testing.assert_allclose(history[300 + duration :], 0.0, atol=1e-6)
+
+
+def test_a_drop_after_a_spike_reads_like_a_drop_without_one():
+    steady = np.full(600, 100.0)
+    steady[324:] = 50.0
+    spiked = steady.copy()
+    spiked[300:324] = 104.0
+
+    np.testing.assert_allclose(
+        _history(spiked)[324:], _history(steady)[324:], atol=1e-6
+    )
+
+
+def test_a_rise_that_lasts_is_held_through_a_later_dip():
+    capacity = np.full(900, 100.0)
+    capacity[300:] = 150.0
+    capacity[600:620] = 100.0
+
+    history = _history(capacity)
+
+    assert (history[600:620] > 0).all()
+
+
+def test_two_dips_close_together_are_both_bridged():
+    capacity = np.full(800, 100.0)
+    capacity[300 : 300 + DIP_HOURS] = 75.0
+    second = 300 + DIP_HOURS + 5
+    capacity[second : second + DIP_HOURS] = 75.0
+
+    np.testing.assert_allclose(_history(capacity), 0.0, atol=1e-6)
+
+
+@pytest.mark.parametrize(("over", "seen"), [(0, False), (1, True)])
+def test_dip_hours_is_the_longest_dip_that_is_bridged(over, seen):
+    capacity = np.full(600, 100.0)
+    capacity[300 : 300 + DIP_HOURS + over] = 75.0
+
+    assert bool((_history(capacity) < -0.01).any()) is seen
+
+
+# --- the score target is not fitted on through the stats lists --------------------
+
+
+@pytest.mark.parametrize("field", ["scaled", "relative"])
+def test_fitting_statistics_of_the_score_target_is_refused(
+    spy_view, data_config, field
+):
+    keys = [*getattr(data_config.stats, field), "targets/measured"]
+    cfg = replace(data_config, stats=replace(data_config.stats, **{field: keys}))
+
+    with pytest.raises(ValueError, match="targets/measured"):
+        fit_loader(spy_view, spy_view.split("train"), cfg)
+    assert "targets/measured" not in spy_view.read
+
+
+# --- training origins have a target in the run's scale ---------------------------
+
+
+@pytest.fixture
+def one_late_node(make_gold, synthetic_view) -> GoldView:
+    column = synthetic_view.node_ids.index("NE_D")
+    store = make_gold(transform=_capacity_from(FIRST_CAPACITY, column))
+    return GoldView(store, ["NE_D"])
+
+
+@pytest.mark.parametrize("scale", ["cf_node_z", "mw_node_z"])
+def test_every_training_origin_has_a_usable_target(
+    one_late_node, data_config, make_source, scale
+):
+    cfg = replace(data_config, target_scale=scale)
+    fitted = fit_loader(one_late_node, one_late_node.split("train"), cfg)
+    source = make_source(one_late_node, fitted, target_scale=scale)
+    part = one_late_node.split("train")
+    window = (cfg.lookback, cfg.horizon)
+
+    kept = origins(
+        one_late_node, part, *window, require_target=True, scale=fitted.target_scale()
+    )
+
+    every = origins(one_late_node, part, *window, require_target=False)
+    usable = [bool(_batch(source, t).y_mask.any()) for t in every]
+    np.testing.assert_array_equal(kept, every[usable])
+
+
+def test_training_origins_need_the_target_scale(synthetic_view):
+    with pytest.raises(ValueError, match="scale"):
+        origins(
+            synthetic_view, synthetic_view.split("train"), 24, 6, require_target=True
+        )

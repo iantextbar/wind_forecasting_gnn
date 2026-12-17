@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from scripts.loader.ranges import TRAINING_TARGET
+from scripts.loader.ranges import CAPACITY, TRAINING_TARGET
 from scripts.loader.stats import ChannelStats, FitStats, channel_stats, fit_stats
 from scripts.loader.transforms import TargetScale, target_scale
 from scripts.loader.view import GoldView
@@ -26,8 +26,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 REGION = "region"
-CAPACITY = "inputs/capacity_mw"
 INPUT_ROLE = "inputs/"
+TARGET_ROLE = "targets/"
 
 
 def check_roles(cfg: DataConfig) -> None:
@@ -47,6 +47,14 @@ def check_roles(cfg: DataConfig) -> None:
     if cfg.stats.target != TRAINING_TARGET:
         raise ValueError(
             f"data.stats.target must be {TRAINING_TARGET}, not {cfg.stats.target}"
+        )
+    fitted = (*cfg.stats.scaled, *cfg.stats.relative)
+    if bad := [
+        key for key in fitted if key.startswith(TARGET_ROLE) and key != TRAINING_TARGET
+    ]:
+        raise ValueError(
+            f"data.stats.scaled and data.stats.relative take no target but "
+            f"{TRAINING_TARGET}, not {bad}"
         )
 
 

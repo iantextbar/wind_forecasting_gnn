@@ -30,8 +30,16 @@ def test_a_composed_config_builds_a_source(
     view = GoldView(synthetic_store, data.nodes.ids)
     ranges = run_ranges(view, run.mode)
 
-    source = GoldSource.build(view, fit_loader(view, ranges.fit, data), data)
-    starts = origins(view, ranges.fit, data.lookback, data.horizon, require_target=True)
+    fitted = fit_loader(view, ranges.fit, data)
+    source = GoldSource.build(view, fitted, data)
+    starts = origins(
+        view,
+        ranges.fit,
+        data.lookback,
+        data.horizon,
+        require_target=True,
+        scale=fitted.target_scale(),
+    )
     batch = next(source.batches(starts, 16, shuffle=False, generator=None))
 
     batch.check(source.dims)

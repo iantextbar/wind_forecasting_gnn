@@ -199,7 +199,8 @@ New packages under `src/scripts/`, one responsibility each:
 class GoldView                 # GoldStore + node subset: arrays [T, N_sel], static [N_sel, N_sel]; time indices stay gold's
 @dataclass(frozen=True)
 class RunRanges: fit: slice; select: slice | None; evaluate: slice   # tune: train/val/val; final: train+val/None/test
-def origins(view, part, lookback, horizon, *, require_target: bool) -> np.ndarray   # [O] gold time indices
+def origins(view, part, lookback, horizon, *, require_target: bool,
+            scale: TargetScale | None = None) -> np.ndarray   # [O] gold time indices; scale required with require_target
 def fit_stats(view, fit: slice, cfg) -> FitStats    # every fitted value; reads nothing outside `fit`
 
 # loader (torch)

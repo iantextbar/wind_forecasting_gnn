@@ -29,9 +29,10 @@ target_scale: cf_node_z
 # step, 49% in weeks 8–11 and 13% in weeks 16–25 (10_node_behaviour). 4 and 12 weeks
 # follow that tail; the values are read off that table, not fitted. [] turns it off.
 capacity_history_half_lives_hours: [672, 2016]
-# Hours a capacity dip must last before the history sees it; a shorter dip and its
-# recovery read as no change. 31 days: ONS republishes capacity by month, and the
-# two dips in gold that recover lasted 720 h and 528 h. 1 turns it off.
+# The longest capacity excursion, in hours, that the history does not take for a
+# change of level: a dip this short reads as no change, and a rise this short is
+# forgotten once it ends. 31 days: ONS republishes capacity by month, and the
+# two dips in gold that recover lasted 720 h and 528 h. 0 turns it off.
 capacity_history_dip_hours: 744
 # ERA5 lag (hours) for the sensitivity runs (D-023); 0: ERA5 at t known at t.
 era5_lag_hours: 0
