@@ -276,7 +276,21 @@ def test_max_lead_test_reports_the_sign_and_skips_all_nan_elements():
     assert x_first["r_at_max"] == pytest.approx(-0.4)
     assert x_first["lead_h"] == 0
     assert x_first["p_value"] == pytest.approx(1 / 4)
-    assert out.filter(out["element"] == 1)["p_value"].is_nan().all()
+    empty = out.filter(out["element"] == 1)
+    assert empty["p_value"].is_nan().all()
+    assert empty["lead_h"].is_null().all()
+
+
+def test_max_lead_test_gives_no_p_value_without_a_null():
+    # Every shift NaN (too few common hours): the +1 terms alone would give p = 1.
+    observed = np.array([0.1, 0.2, 0.3])
+    null = np.full((20, 3), np.nan)
+
+    out = cr.max_lead_test(observed, null, 1, ("x", "y"))
+
+    assert out["p_value"].is_nan().all()
+    assert out["null_q95"].is_nan().all()
+    assert out["max_abs_r"].to_list() == pytest.approx([0.3, 0.2])
 
 
 def test_shift_columns_keeps_hour_of_day_and_other_columns():
@@ -326,3 +340,16 @@ def test_lead_table_gives_no_interval_or_p_value_without_a_null():
 
     for column in ("null_lo", "null_hi", "p_value"):
         assert table[column].is_nan().all()
+
+
+def test_nested_sweep_without_cross_sources_keeps_the_in_region_model():
+    # One region only: in-region + cross must reduce to the in-region model, not drop
+    # the in-region block and fall back to own history.
+    x, _ = _sweep_data()
+
+    sums, _ = cr.nested_sweep(x, np.array(["a", "a", "a"]), [0], SETUP)
+    r2 = dict(zip(cr.MODELS, cr.model_r2(sums)[0].T, strict=True))
+
+    assert r2[cr.IN_REGION][1] > 0.5
+    np.testing.assert_allclose(r2[cr.BOTH], r2[cr.IN_REGION])
+    np.testing.assert_allclose(r2[cr.CROSS_ONLY], r2[cr.OWN])
