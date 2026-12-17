@@ -450,12 +450,12 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
 - 2026-12-11: the fp16 requirement is dropped: gold is about 0.2 GB in float32 (D-002). Where things run is still `Proposed` (D-015).
 
 ### D-015 Experiment compute budget
-`Proposed` · 2026-12-09 (opened 2026-11-21; pending the IME admins' answers)
+`Proposed` · 2026-12-09 (opened 2026-11-21; server access tested 2026-12-10; waits on the phase-5 smoke test)
 - **Question:** the number of ablations × seeds × folds the compute allows.
 - **Where:** to be set in ROADMAP.md (phase 2). D-012, D-013 and D-021 depend on it.
 - 2026-12-05: **deferred by the user.** Current means: Colab Pro (basic tier) on an L4. The user is checking whether training can run on the university's server, which would change the budget a lot; decide once that is known. D-021's seed count and D-037's core steps wait with it.
 - 2026-12-09: **university server found** (IME wiki `servicos:processamento`, read 2026-12-09). brucutuvii: Threadripper PRO 7955WX, 440 GB RAM, 2× RTX A6000 (48 GB each per NVIDIA's spec; the wiki doesn't say). brucutuvi: 2× Xeon Gold 6148, 512 GB RAM, Tesla V100 (count and memory not stated). Rules: one GPU per user, a process may be killed after 168 h or if it uses all of a GPU, per-user CPU/RAM limits (numbers not given), no job scheduler (shared on an honour basis), data I/O on `/var/tmp` or `/var/fasttmp` (SSD), never the network home. Access: SSH authorization requested from `admin@ime.usp.br`, via `shell.ime.usp.br`. Unknown, asked of the admins: several processes on one GPU, `/var/fasttmp` space and cleaning, internet access (uv/pip, S3, W&B), driver/CUDA version.
-- 2026-12-09: **proposal** (agreed with the user, pending the admins' answers):
+- 2026-12-09: **proposal** (agreed with the user; the access questions are answered below, 2026-12-10):
   - **What binds:** phase 8's single week (Jan 11–17), not money. Final runs: core 12 configurations × 3 seeds = 36 runs (ladder 1, 2, 4, 6, 7; D-026; 3 GNN baselines; the D-023 lag of 6, 7 and D-026); full 15 × 5 = 75 (adds ladder 3, 5 and the lag of 5).
   - **Capacity** (*estimates*): Colab Pro basic ≈ 50–60 L4-hours a month (from memory of Colab's pricing, not checked); the server ≈ 168 A6000-hours a week. The core plan needs ≤ ~1.5 h per run on Colab alone, ≤ ~4.5 h on one A6000 run sequentially.
   - **Rule:** the phase-5 smoke test measures one full-data run. If the full plan fits in 5 days, run it; otherwise the core plan with D-021's extra seeds where a gap is within the seed spread. Two days are kept in reserve for killed runs or a busy GPU.
@@ -463,6 +463,7 @@ Design decisions about data layers, models, efficiency and experiments. Tool and
   - **Requires:** final runs refuse a GPU without bf16 (D-009 amendment); final runs record the git commit and a gold-layer fingerprint (D-011), and evaluation refuses a checkpoint whose fingerprint differs; one W&B project for both machines (`wandb sync` afterwards if the server has no internet); resumable, skippable runs (D-013).
   - **Check (phase 6):** one baseline configuration × 3 seeds on both machines; the gap between machines must be small against the seed spread, or the baselines' final runs move to the server too.
   - **D-014 on the server:** the gold layer is copied to `/var/fasttmp`, checkpoints and run records go to the home directory; Drive is not needed there.
+- 2026-12-10: **server access tested** (the user's account works; first attempts the same day were refused until it was activated). Checked on brucutuvii: Debian 13, 2× RTX A6000 48 GB (idle), driver 620.70, CUDA 13.4/13.5, 32 threads, 443 GB RAM, `/var/fasttmp` 420 GB free, system Python 3.13 and no `uv`, internet to PyPI, the ONS S3 bucket and W&B works. Answered: internet access, driver/CUDA, `/var/fasttmp` space, GPU memory. Still open, to find out by testing: several processes on one GPU, the `/var/fasttmp` cleaning policy. Status stays `Proposed`: the plan's size is set by the phase-5 smoke test (the rule above), and the split is decided with it. Credentials are in the gitignored `.env`, never in commands or commits.
 
 ### D-029 Optional run logs by step
 `Decided` · 2026-11-24

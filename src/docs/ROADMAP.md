@@ -34,7 +34,7 @@ Phases from data to paper. Each phase has a target window, a status and exit cri
 
 *Previous update (2026-12-08):*
 
-**Phase 4 (silver EDA) starts on branch `silver_eda`.** Phases 1–3 are merged into `main` (PRs #1–#4): bronze for 19 sources, the bronze EDA with its decisions, and silver. Two items stay open from earlier phases, neither blocking: the ONS download-date manifest (phase 1) and the compute budget D-015 (phase 2; proposed 2026-12-09, waits on the IME admins' answers about the server). Next after the silver EDA: the paper-claim questions deferred until after silver (D-035–D-037, the D-019 upwind-ocean check), then gold.
+**Phase 4 (silver EDA) starts on branch `silver_eda`.** Phases 1–3 are merged into `main` (PRs #1–#4): bronze for 19 sources, the bronze EDA with its decisions, and silver. Two items stay open from earlier phases, neither blocking: the ONS download-date manifest (phase 1) and the compute budget D-015 (phase 2; proposed 2026-12-09, server access tested 2026-12-10, waits on the phase-5 smoke test). Next after the silver EDA: the paper-claim questions deferred until after silver (D-035–D-037, the D-019 upwind-ocean check), then gold.
 
 **Schedule:** about one day behind the targets (silver finished Dec 7, one day past its window). The silver EDA's window (Dec 7–9) overlaps gold's (Dec 7–13), so gold starts as soon as the silver EDA's exit criteria are met.
 
@@ -42,7 +42,7 @@ Phase 2 (done except D-015, merged in PR #3, 2026-12-05). The EDA is organized b
 
 `06_era5` (ERA5 covers every node and its clock checks out; bilinear and nearest cell nearly equal; leads follow the hourly direction weakly; D-034 decided) is also done.
 
-**Open questions for the user** (to review together): none from the review sheet except D-015 (proposed 2026-12-09: ladder on the IME server, GNN baselines on Colab, plan size set by the phase-5 run time; waits on the IME admins), in [EDA_DECISION_REVIEW.md](EDA_DECISION_REVIEW.md); every other item, including D-003, D-006 and D-021, is decided (2026-12-05). Proposed from the user's edge ideas (2026-12-05): D-035 (how edges use the wind), D-036 (back-trajectories), D-037 (the edge-source ablation). Pending the user's go: the upwind-ocean check for D-019. Deferred by the user until after silver (2026-12-05): how the paper shows the hourly-weather claim given `06` §6, D-037's core steps, D-035/D-036.
+**Open questions for the user** (to review together): none from the review sheet except D-015 (proposed 2026-12-09: ladder on the IME server, GNN baselines on Colab, plan size set by the phase-5 run time; server access tested 2026-12-10, waits on the phase-5 smoke test), in [EDA_DECISION_REVIEW.md](EDA_DECISION_REVIEW.md); every other item, including D-003, D-006 and D-021, is decided (2026-12-05). Proposed from the user's edge ideas (2026-12-05): D-035 (how edges use the wind), D-036 (back-trajectories), D-037 (the edge-source ablation). Pending the user's go: the upwind-ocean check for D-019. Deferred by the user until after silver (2026-12-05): how the paper shows the hourly-weather claim given `06` §6, D-037's core steps, D-035/D-036.
 
 **Silver (phase 3) is done** and merged (PR #4, D-038): eight tables from `uv run python -m scripts.silver`, 2.5 min under the memory cap, with pandera contracts, a no-leakage test (inputs unchanged when later data is removed) and timezone tests; 208 tests pass. D-038's open points are settled (input shares count published members only; targets above capacity kept).
 
@@ -87,7 +87,8 @@ Start drafting the related-work, data and method sections in December, alongside
   - the ERA5 leakage choice (D-023)
   - evaluation protocol confirmed: folds and seeds (D-021), horizon and metrics (D-022), compute budget (D-015)
 - **Status of the exit criteria (2026-12-05):** all recorded except the compute budget (D-015), which waits on whether the university's server is available. Silver does not depend on it, so phase 3 starts.
-- 2026-12-09: D-015 proposed (IME server brucutuvii with one RTX A6000 for the ladder, Colab for the GNN baselines); SSH access requested, waiting on the admins' answers.
+- 2026-12-09: D-015 proposed (IME server brucutuvii with one RTX A6000 for the ladder, Colab for the GNN baselines); SSH access requested.
+- 2026-12-10: IME server access tested and working (2× RTX A6000, CUDA 13.4, 420 GB `/var/fasttmp`, internet to PyPI, ONS S3 and W&B); D-015 stays `Proposed` until the phase-5 smoke test sets the plan's size.
 - **Inputs found while building bronze (2026-11-24)**, all kept in bronze and counted in each source's `_bronze_meta.json`:
   - `fator_capacidade`: no duplicate `(id_ons, din_instante)`; empty strings read as null in `val_capacidadeinstalada` (66,118), `val_geracaoverificada` (1,656), `val_fatorcapacidade` (1,056) and `val_geracaoprogramada` (619,836). Since 2021-10 there are 204 wind nodes, most of them conjuntos with `ceg` = `"-"`.
   - repeated keys: `detalhamento_usina` 37,058 rows on `(id_ons, din_instante)`; `geracao_usina_horaria` 565,152 (the key may be wrong for old years); `intra_semihora` 50; `cadastro_modalidade_usina` 88 on `ceg`.

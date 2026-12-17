@@ -226,5 +226,5 @@ Decide 3.1 and 3.2 together: silver applies both, and their masks add up.
   - D-006: dense per relation, time axis of length T or 1, only farm → farm built now.
   - D-021: 1 seed for tuning, 3 for final runs, 5 where a gap is within the seed spread; Diebold–Mariano tests on the test errors.
   - D-015: deferred until the user knows whether the university's server is available (now: Colab Pro, L4).
-  - 2026-12-09: D-015 proposed: the IME server (one RTX A6000) runs the ladder and its controls, Colab the GNN baselines; the plan's size follows the phase-5 run time. Waits on the IME admins' answers.
+  - 2026-12-09: D-015 proposed: the IME server (one RTX A6000) runs the ladder and its controls, Colab the GNN baselines; the plan's size follows the phase-5 run time. Server access tested 2026-12-10; waits on the phase-5 smoke test.
 - **ERA5 (`06_era5`):** done; see 4.2, 4.4, 4.5 and 4.6. Not examined: the context grids beyond their value ranges, 10 m wind and the other surface variables beyond their ranges, and the match for stable node groups (2.1) instead of ONS nodes.
