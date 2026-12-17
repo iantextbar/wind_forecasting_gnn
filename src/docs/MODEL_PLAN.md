@@ -8,7 +8,7 @@
 | M1 foundation | `model-foundation` | `Done` 2026-12-15 (PR #13) |
 | M2 loader | `model-loader` | `Done` 2026-12-16 (PRs #16, #17, merged into `main` by mistake and brought into `model` the same day; review fixes in PR #20) |
 | M3 edge builders and decays | `model-edges` | `Done` 2026-12-16 (PR #18) |
-| M4 training engine | `model-train` | `Not started` |
+| M4 training engine | `model-train` | `Done` 2026-12-17 (built 2026-12-16; its review is still to do) |
 | M5 evaluation, M7 fitted baselines | `model-eval` | `Not started` |
 | M6 runs: Hydra, W&B, environments | `model-runs` | `Not started` |
 | M8 no-graph neural baselines | `model-nograph` | `Not started` |
@@ -64,6 +64,18 @@ These components are built in **parallel sessions**, one per branch (§F), start
     - checked, no change: capacity rises in gold's first week look like real commissioning (the member publishes throughout, and the steps are whole multiples of the turbine rating).
   - **For M6:** select training origins with `origins(..., require_target=True, scale=fitted.target_scale())`. Without `scale` it raises.
   - *Process:* PRs of this stage go into `model`, not `main` (#16 and #17 went into `main` by mistake and were fast-forwarded into `model`). A branch opened before this (M3, `model-edges`) merges `model` before its PR.
+
+- **M4 training engine** (2026-12-17; `uv run pytest` on `model-train` over `model` b4c0568: 928 passed, 1 skipped by design (M3's toy wind decay declares a wind feature), real gold included; the 55 engine tests run in 6 s). Every exit criterion of §E is met, on synthetic gold with a stand-in linear forecaster (`tests/engine/engine_models.py`):
+  - *Overfitting, masked cells:* four origins, 150 epochs reach under 0.1% of the first epoch's loss (`test_overfits_a_tiny_problem`). Masked cells get zero gradient, in hand-made tensors and on a real batch (`test_losses.py`). A batch with no scored cell gives loss 0, not NaN.
+  - *Stopping (D-021):* early stopping returns the best epoch's weights, checked against a validation loss computed in the test. Fixed-epoch mode runs exactly N epochs with no select range, and a stopping mode that does not match the ranges is refused.
+  - *Resume after a kill:* the weights and the per-epoch history equal those of an uninterrupted run, killed at each of three points (mid-epoch in epoch 1, during that epoch's validation, and mid-epoch in epoch 3), with dropout and a milestone scheduler so that every checkpointed state matters. Checkpoints are written atomically, at each epoch and each `checkpoint_minutes` (a fake clock), and hold the model, optimizer, scheduler, scaler, random-number states and the loop's position. A finished run returns without training. This is on the CPU with deterministic algorithms (D-011); it is not claimed for a GPU.
+  - *Precision (D-009, D-015):* `auto` picks bf16 on L4, A100 and A6000, fp16 with a gradient scaler on a T4, and fp32 on the CPU. `require_bf16` refuses a T4 and any setting that contradicts it. The device's capabilities are a value (`DeviceCaps`), so a T4 and an A100 are tested on a machine with neither; `detect` is tested with `torch.cuda` patched. bf16 and fp16 autocast train with finite losses on the CPU.
+  - *Seed, non-finite loss, tracker:* the same seed gives the same shuffle order (a new one each epoch, a permutation of the fit origins), and another seed another order. A non-finite loss raises `NonFiniteLossError` naming the epoch and step (`at epoch 2, step 3`). The tracker receives `train_loss`, `val_loss`, `lr`, `samples_per_s`, `epoch_seconds` and `peak_memory_mb` per epoch, and a summary.
+  - *No model-specific code:* the engine imports nothing from a particular model, and never prints (both by `ast` checks).
+  - *Decisions the engine carries* (asked and decided with the user on 2026-12-16): masked MSE on the training target for every model (D-017, `trainer.loss`); a constant learning rate by default (`trainer.scheduler: null`), so a refit sees the same rate at every epoch as its tune run; an epoch-stepped scheduler can be set, and `ReduceLROnPlateau` is refused because a refit has no validation loss.
+  - *Not covered:* no run on real gold or on a GPU, and no throughput benchmark; the precision criteria are on mocked capabilities, as the spec says. On the CPU `peak_memory_mb` is the process's peak resident memory since it started, not per epoch. M6 confirms the loop on a GPU.
+  - *Code review:* not yet run. Rebasing onto `model` after PR #20 needed `scale=fitted.target_scale()` in the two `origins` calls of `tests/engine/conftest.py`.
+  - **For M6:** pass `train` a `Tracker` (the W&B one, with the run key as its id, so a resumed run continues the same record) and the `trainer` config; build the origins as `{"fit": …, "select": …}` with `origins(…, require_target=True, scale=fitted.target_scale())`; a fixed-epoch refit passes no `select`. `trainer.loss` and `trainer.scheduler` are `_target_` nodes the engine instantiates, so a model needs no code to change them.
 
 **Out of scope (phase 7):** the wind-conditioned decay (it plugs in as a class and a YAML), per-hour propagation, weather nodes (D-019), back-trajectories (D-036). StemGNN and FourierGNN are gated on D-025 (M9c).
 
