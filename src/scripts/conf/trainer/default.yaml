@@ -1,17 +1,26 @@
-# Training loop settings (M4). M1 placeholders, to be set by M4 and tuning.
+# Training-loop settings (M4, scripts.engine.loop). Starting values, the same for
+# every model (D-017); tuned in phase 6.
+# Epochs at most, under early stopping.
 max_epochs: 100
-# Early stopping on the validation training-target loss (D-017).
+# Early stopping on the validation training-target loss (D-022, 2026-12-10):
+# stop after this many epochs without a lower one, and keep the best epoch.
 patience: 10
-# Refit on train + validation for this many epochs (D-021); null: early stopping.
+# Refit on train + validation for exactly this many epochs, with no select range
+# (D-021); null: early stopping.
 fixed_epochs: null
 batch_size: 32
+# AdamW.
 lr: 1.0e-3
 weight_decay: 0.0
+# Gradient norm clipped to this (M1's value, not tuned); null: off.
 grad_clip_norm: 5.0
-# auto: bf16, else fp16 with a scaler, else fp32, from the device (D-009).
+# auto: bf16 on a GPU with it, fp16 with a gradient scaler on one without (T4),
+# fp32 on the CPU (D-009). Or bf16, fp16, fp32.
 precision: auto
-# Final runs refuse a GPU without bf16 (D-015).
+# Train in bf16 or refuse to start (final runs, D-015).
 require_bf16: false
+# last.pt is written at each epoch's end and after a step once this many minutes
+# have passed since the last write, so a Colab disconnect loses at most that much.
 checkpoint_minutes: 15
 # Masked loss on the training target (decided by the user, 2026-12-16): MSE,
 # matching D-022's RMSE. The same loss for every model (D-017).
@@ -19,5 +28,6 @@ loss:
   _target_: scripts.engine.losses.MaskedMSE
 # Constant learning rate (decided by the user, 2026-12-16), so a D-021 refit sees
 # the same rate at every epoch as the tune run it copies. Otherwise an
-# epoch-stepped scheduler with _partial_: true, e.g. torch.optim.lr_scheduler.StepLR.
+# epoch-stepped scheduler, built on the optimizer by the engine, e.g.
+# {_target_: torch.optim.lr_scheduler.StepLR, step_size: 10}.
 scheduler: null

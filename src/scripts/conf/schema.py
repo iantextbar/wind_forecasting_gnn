@@ -54,8 +54,8 @@ class TrainerConfig:
 
     ``loss`` and ``scheduler`` are ``_target_`` nodes the engine instantiates: the
     masked loss (``scripts.engine.losses``), and an epoch-stepped learning-rate
-    scheduler built with ``_partial_: true`` (the engine passes the optimizer), or
-    None for a constant rate.
+    scheduler, or None for a constant rate. The engine builds the scheduler on its
+    optimizer itself, so the node takes no ``_partial_`` key.
     """
 
     max_epochs: int = MISSING
