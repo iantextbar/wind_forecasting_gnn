@@ -282,8 +282,12 @@ class _Trainer:
         )
         self.model.train()
 
+        # The finished batches are built and dropped before the clock starts, so
+        # the resumed epoch's throughput counts training only.
+        for _ in islice(batches, progress.step):
+            pass
         last = time.perf_counter()
-        for batch in islice(batches, progress.step, None):
+        for batch in batches:
             total, count = self._step(batch, epoch, progress.step + 1)
 
             now = time.perf_counter()

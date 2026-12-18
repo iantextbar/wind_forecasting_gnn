@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
 from engine_models import Clock, Killed, kill_after, poison_gradient_at
 from torch.optim import AdamW
 
-from scripts.engine import checkpoint
+from scripts.engine import checkpoint, loop
 from scripts.engine.loop import NonFiniteLossError, peak_memory, train
 from scripts.engine.tracker import LogTracker
 
@@ -243,3 +244,52 @@ def test_peak_memory_is_named_for_what_it_measures(monkeypatch):
     assert peak_memory(torch.device("cuda", 0)) == ("peak_memory_mb", 3.0)
     key, value = peak_memory(torch.device("cpu"))
     assert key == "peak_rss_mb" and value > 0
+
+
+# --- a resumed epoch's throughput counts training only ----------------------------
+
+
+def test_skipping_the_finished_batches_of_a_resumed_epoch_is_not_training_time(
+    tmp_path, monkeypatch, make_model, engine_source, engine_origins, trainer_cfg
+):
+    # Fake seconds: building a batch costs 10, training on it 1. The loop's own
+    # clock is replaced, so the test does not wait.
+    now = [0.0]
+    monkeypatch.setattr(loop, "time", SimpleNamespace(perf_counter=lambda: now[0]))
+
+    class Slow(Unscored):
+        def batches(self, *args, **kwargs):
+            for batch in self._source.batches(*args, **kwargs):
+                now[0] += 10.0
+                yield batch
+
+    def train_epoch_one(run_dir, kill=None) -> list[dict]:
+        clock = Clock()
+        model = make_model()
+
+        def forward(batch) -> None:
+            clock.tick(batch)
+            now[0] += 1.0
+
+        model.on_train_forward = forward
+        if kill is not None:
+            model.on_forward = kill_after(kill)
+        cfg = trainer_cfg(max_epochs=1, checkpoint_minutes=2, patience=10)
+        return train(
+            model,
+            Slow(engine_source),
+            engine_origins,
+            cfg,
+            LogTracker(),
+            run_dir,
+            clock=clock,
+        ).history
+
+    reference = train_epoch_one(tmp_path / "reference")
+    with pytest.raises(Killed):  # killed at step 4, after the checkpoint of step 2
+        train_epoch_one(tmp_path / "killed", kill=3)
+    resumed = train_epoch_one(tmp_path / "killed")
+
+    # 5 steps of 10 + 1 seconds, however the epoch was split by the kill.
+    assert reference[0]["epoch_seconds"] == 55.0
+    assert resumed[0]["epoch_seconds"] == 55.0
