@@ -8,10 +8,10 @@
 | M1 foundation | `model-foundation` | `Done` 2026-12-15 (PR #13) |
 | M2 loader | `model-loader` | `Done` 2026-12-16 (PRs #16, #17, merged into `main` by mistake and brought into `model` the same day; review fixes in PR #20) |
 | M3 edge builders and decays | `model-edges` | `Done` 2026-12-16 (PR #18) |
-| M4 training engine | `model-train` | `Done` 2026-12-17 (built 2026-12-16; its review is still to do) |
+| M4 training engine | `model-train` | `Done` 2026-12-17 (PR #23) |
 | M5 evaluation, M7 fitted baselines | `model-eval` | `Not started` |
 | M6 runs: Hydra, W&B, environments | `model-runs` | `Not started` |
-| M8 no-graph neural baselines | `model-nograph` | `Done` 2026-12-17 (built 2026-12-16; its review is still to do) |
+| M8 no-graph neural baselines | `model-nograph` | `Done` 2026-12-17 (PR #24) |
 | M9 GNN baselines (Graph WaveNet, MTGNN) | `model-gnn-conv` | `Not started` |
 | M9 GNN baselines (AGCRN, DCRNN) | `model-gnn-rnn` | `Not started` |
 | M9c spectral candidates (StemGNN, FourierGNN) | `model-gnn-spectral` | `Open`: waits on D-025, due Dec 19 |
@@ -27,34 +27,6 @@
   - *Edges:* `check_edges` rejects a missing self-loop, `to_dense()` round-trips the hand-made 2 × 2 mask, and the flat order g·N + n matches `flatten_nodes` (`test_edges_base.py`). The module docstring of `edges/base.py` states §A.1 with the measured densities (a test checks it).
   - *Config:* `compose(["model=…"])` validates; unknown keys and a missing model fail clearly (`test_conf.py`).
   - *Code review* fixed three findings (33e7a9a). Later components must follow the rules they set: M6 builds `edges` and `decay` only for a model that takes them (`scripts.conf.takes`, the rule `validate` uses); an M9 baseline with a learned decay calls `dense_weights` in `forward`, not once in `__init__`, since the matrix now carries the decay's gradient; an M3 builder that reads the wind declares `reads_wind = True` in its class body.
-- **M3 edge builders and decays** (2026-12-16, PR #18; `uv run pytest` on the merged tree: 861 passed, 1 skipped by design, real gold included). Every exit criterion of §E is met:
-  - *Edge lists, direction, separation:* every builder × option passes `check_edges`, features exist only for edges that are on, and the hourly mask is decided in chunks. The direction, calm/NaN, origin-slice and `wind_features=false` criteria each have a test (`tests/edges/test_builders.py`).
-  - *Decays:* `none`, `distance_kernel`, `learned_distance` and a test-only toy wind decay pass `tests/edges/decay_contract.py`. The one skip is the "reads no wind" check on the toy, which declares a wind feature.
-  - *Real gold* (9d41d2c7ea30, `python -m scripts.edges.builders.measure` at 7b22d04, all 27,048 train hours): `hourly_hard` links a median **13.9%** of pairs (p10–p90 10.9–23.2%), mean in-degree 23.7. The 12.7% of the exit criterion reproduced, but it was measured at one hour of the day (04:00 UTC) and the graph's size has a daily cycle. `prevailing` links 11.3% over all 152 groups and 10.9% over the 145 with a SIGEL direction. §A.1 is corrected.
-  - *Per region* (notebook 16, D-035): each region's graph is built on its own. `matched_k` gives k = 22 (Nordeste) and 3 (Sul), and the kernel width is 101 km. `edges.per_region=false` (with `edges.k=24` for `distance_topk`) is the cross-region sensitivity run.
-  - *Cost at B = 32, N = 152* (index + features): at T' = 1, at most 17 MiB (`full`); at T' = 168, `hourly_hard` 17.2M edges and 722 MiB, `distance_topk` 17.5M edges and 466 MiB, `full` 105M edges and 2.7 GiB.
-  - *Code review* found six things. Four fixed before the merge: `cross_km` on calm or missing wind, the one-hour sample behind k and the kernel width, unstable distance ties, a duplicated test helper. **The other two are for M6:**
-    - call `check_pairing(builder, decay)` where the run builds them or in config validation (today a wind decay without wind features fails only at the first batch), and build edges as `instantiate(cfg.edges, _partial_=True)(context)` (a plain `instantiate` turns `StaticContext` into a DictConfig);
-    - give the dev subset its own `distance_topk` k: it has 20 Northeast nodes, so the committed k = 22 makes step 2 fully connected there.
-- **M8 no-graph neural baselines** (2026-12-17; `uv run pytest` on the tree with M4: 976 passed, 6 skipped. One skip is by design and five are real-gold tests with no gold in the worktree; with `WIND_GNN_DATA_ROOT` set, the M8 and real-gold tests give 38 passed). Every exit criterion of §E is met (`tests/nograph/test_nograph.py`):
-  - *Shapes, node independence, overfitting:* `[B, H, N]` from synthetic batches; perturbing one node leaves every other's forecast unchanged, and no gradient crosses nodes in training mode; both models overfit a tiny problem.
-  - *Wind and calendar:* neither field is read, gold wind reaches a forecast only with `data.weather_features`, and data after the origin leaves the forecast unchanged.
-  - *No graph:* a builder or decay other than `none` is refused, so a run can't be recorded with a graph it never saw.
-  - `mlp.yaml` and `lstm.yaml` hold starting values, not tuned.
-
-## Context
-Gold is finished and merged into `main` (PR #12, [GOLD_PLAN.md](GOLD_PLAN.md), D-040). What remains of ROADMAP phase 5 is the loader, edge builders, training loop, masked evaluation, dev mode, run logging and skipping, and an end-to-end smoke test. Phases 6 (baselines) and 7 (proposed model) then need the model code.
-
-These components are built in **parallel sessions**, one per branch (§F), starting from this file. Like GOLD_PLAN.md for gold, they need one spec that fixes the interfaces between them, a global definition of success (§D) and exit criteria per component (§E). Approved by the user on 2026-12-15; the decisions are D-041 in [DECISIONS.md](DECISIONS.md).
-
-**Global success** (the user's definition): all training code exists (models, data transforms, loaders, training loop, evaluation), and it
-- reads gold and runs smoothly;
-- trains on both the IME server and Colab;
-- uses W&B for model versioning and logs correctly;
-- is called through Hydra;
-- is robust to the ablations, especially in the proposed model and its learned edge decays: every ablation is a config change, never a code change, and a new decay (phase 7's included) plugs in and passes the same checks as the existing ones (S12).
-
-**In scope:** every baseline (D-024, D-025: five fitted, MLP, LSTM, Graph WaveNet, MTGNN, AGCRN, DCRNN); a working **v0 of the proposed model**; edge builders and decays for ladder steps 1–5 and the wind features of step 6 (D-037).
 - **M2 loader** (2026-12-16, PRs #16 and #17; `uv run pytest` on `model` after the update: 650 passed, none skipped, real gold included). Every exit criterion of §E is met:
   - *Truncation, fitting, target:* garbage after T leaves `x`, `exists`, `wind` and `calendar` at origin T unchanged and `y` reads only T+1..T+H (`test_truncation`). `FitStats` does not change with data outside the fit range (`test_fit.py`). The score target `targets/measured` is never read, and a key that is not an input, or a target other than `targets/training`, is refused before it is read (`test_review_fixes.py`).
   - *Inputs:* `x` is finite, 0 where a value is missing, with `share_present` = 0 there. The target round trip holds within 1e-6, and MW converts back with the capacity at the origin (`test_transforms.py`, `test_source.py`).
@@ -69,8 +41,16 @@ These components are built in **parallel sessions**, one per branch (§F), start
     - checked, no change: capacity rises in gold's first week look like real commissioning (the member publishes throughout, and the steps are whole multiples of the turbine rating).
   - **For M6:** select training origins with `origins(..., require_target=True, scale=fitted.target_scale())`. Without `scale` it raises.
   - *Process:* PRs of this stage go into `model`, not `main` (#16 and #17 went into `main` by mistake and were fast-forwarded into `model`). A branch opened before this (M3, `model-edges`) merges `model` before its PR.
-
-- **M4 training engine** (2026-12-17; `uv run pytest` on `model-train` over `model` b4c0568: 947 passed, 1 skipped by design (M3's toy wind decay declares a wind feature), real gold included; the 74 engine tests run in 13 s). Every exit criterion of §E is met, on synthetic gold with a stand-in linear forecaster (`tests/engine/engine_models.py`):
+- **M3 edge builders and decays** (2026-12-16, PR #18; `uv run pytest` on the merged tree: 861 passed, 1 skipped by design, real gold included). Every exit criterion of §E is met:
+  - *Edge lists, direction, separation:* every builder × option passes `check_edges`, features exist only for edges that are on, and the hourly mask is decided in chunks. The direction, calm/NaN, origin-slice and `wind_features=false` criteria each have a test (`tests/edges/test_builders.py`).
+  - *Decays:* `none`, `distance_kernel`, `learned_distance` and a test-only toy wind decay pass `tests/edges/decay_contract.py`. The one skip is the "reads no wind" check on the toy, which declares a wind feature.
+  - *Real gold* (9d41d2c7ea30, `python -m scripts.edges.builders.measure` at 7b22d04, all 27,048 train hours): `hourly_hard` links a median **13.9%** of pairs (p10–p90 10.9–23.2%), mean in-degree 23.7. The 12.7% of the exit criterion reproduced, but it was measured at one hour of the day (04:00 UTC) and the graph's size has a daily cycle. `prevailing` links 11.3% over all 152 groups and 10.9% over the 145 with a SIGEL direction. §A.1 is corrected.
+  - *Per region* (notebook 16, D-035): each region's graph is built on its own. `matched_k` gives k = 22 (Nordeste) and 3 (Sul), and the kernel width is 101 km. `edges.per_region=false` (with `edges.k=24` for `distance_topk`) is the cross-region sensitivity run.
+  - *Cost at B = 32, N = 152* (index + features): at T' = 1, at most 17 MiB (`full`); at T' = 168, `hourly_hard` 17.2M edges and 722 MiB, `distance_topk` 17.5M edges and 466 MiB, `full` 105M edges and 2.7 GiB.
+  - *Code review* found six things. Four fixed before the merge: `cross_km` on calm or missing wind, the one-hour sample behind k and the kernel width, unstable distance ties, a duplicated test helper. **The other two are for M6:**
+    - call `check_pairing(builder, decay)` where the run builds them or in config validation (today a wind decay without wind features fails only at the first batch), and build edges as `instantiate(cfg.edges, _partial_=True)(context)` (a plain `instantiate` turns `StaticContext` into a DictConfig);
+    - give the dev subset its own `distance_topk` k: it has 20 Northeast nodes, so the committed k = 22 makes step 2 fully connected there.
+- **M4 training engine** (2026-12-17, PR #23; `uv run pytest` on `model-train` over `model` b4c0568: 947 passed, 1 skipped by design (M3's toy wind decay declares a wind feature), real gold included; the 74 engine tests run in 13 s). Every exit criterion of §E is met, on synthetic gold with a stand-in linear forecaster (`tests/engine/engine_models.py`):
   - *Overfitting, masked cells:* four origins, 150 epochs reach under 0.1% of the first epoch's loss (`test_overfits_a_tiny_problem`). Masked cells get zero gradient, in hand-made tensors and on a real batch (`test_losses.py`). A batch with no scored cell gives loss 0, not NaN.
   - *Stopping (D-021):* early stopping returns the best epoch's weights, checked against a validation loss computed in the test. Fixed-epoch mode runs exactly N epochs with no select range, and a stopping mode that does not match the ranges is refused.
   - *Resume after a kill:* the weights and the per-epoch history equal those of an uninterrupted run, killed at each of three points (mid-epoch in epoch 1, during that epoch's validation, and mid-epoch in epoch 3), with dropout and a milestone scheduler so that every checkpointed state matters. Checkpoints are written atomically, at each epoch and each `checkpoint_minutes` (a fake clock), and hold the model, optimizer, scheduler, scaler, random-number states and the loop's position. A finished run returns without training. This is on the CPU with deterministic algorithms (D-011); it is not claimed for a GPU.
@@ -90,6 +70,27 @@ These components are built in **parallel sessions**, one per branch (§F), start
     **Left open, for the user or M6:** validation runs in the training precision while scores use fp32, so early stopping compares rounded losses. Measured on the dev list with a stand-in linear model on the CPU (10 epochs): bf16 and fp32 validation losses differ by 0.001% at the median and 0.012% at most, against epoch-to-epoch changes of 1.3% or more, and pick the same best epoch. Kept; revisit if a real model's curve flattens to differences near 0.1%. Also, `seed_everything(deterministic=True)` has no effect once CUDA is initialised (a debug flag only, D-011), so M6 calls it before anything uses the GPU or exports `CUBLAS_WORKSPACE_CONFIG` at launch.
   - Rebasing onto `model` after PR #20 needed `scale=fitted.target_scale()` in the two `origins` calls of `tests/engine/conftest.py`.
   - **For M6:** pass `train` a `Tracker` (the W&B one, with the run key as its id, so a resumed run continues the same record) and the `trainer` config; build the origins as `{"fit": …, "select": …}` with `origins(…, require_target=True, scale=fitted.target_scale())`; a fixed-epoch refit passes no `select`. `trainer.loss` and `trainer.scheduler` are `_target_` nodes the engine instantiates, so a model needs no code to change them.
+- **M8 no-graph neural baselines** (2026-12-17, PR #24; `uv run pytest` on the tree with M4: 976 passed, 6 skipped. One skip is by design and five are real-gold tests with no gold in the worktree; with `WIND_GNN_DATA_ROOT` set, the M8 and real-gold tests give 38 passed). Every exit criterion of §E is met (`tests/nograph/test_nograph.py`):
+  - *Shapes, node independence, overfitting:* `[B, H, N]` from synthetic batches; perturbing one node leaves every other's forecast unchanged, and no gradient crosses nodes in training mode; both models overfit a tiny problem.
+  - *Wind and calendar:* neither field is read, gold wind reaches a forecast only with `data.weather_features`, and data after the origin leaves the forecast unchanged.
+  - *No graph:* a builder or decay other than `none` is refused, so a run can't be recorded with a graph it never saw.
+  - `mlp.yaml` and `lstm.yaml` hold starting values, not tuned.
+  - *Code review* (high) found no bug in the models and three minor things, all fixed: the no-leakage test now first checks that the data after the origin really differs, so it cannot pass vacuously; the batch and garbage-transform helpers that M8 and the loader tests each copied are shared in `tests/model/helpers.py` (`model.helpers`); and in this file the M2 and M4 reports moved under Results. bf16 autocast of `nn.LSTM` was checked on the CPU only; M6 confirms it on a GPU.
+  - **For M6:** MLP and LSTM read only `batch.x`, never `batch.calendar` (hour of day only with `data.local_hour_feature=true`), and refuse any builder or decay but `none`, so a sweep pairs them with `edges=none edges/decay=none`.
+
+## Context
+Gold is finished and merged into `main` (PR #12, [GOLD_PLAN.md](GOLD_PLAN.md), D-040). What remains of ROADMAP phase 5 is the loader, edge builders, training loop, masked evaluation, dev mode, run logging and skipping, and an end-to-end smoke test. Phases 6 (baselines) and 7 (proposed model) then need the model code.
+
+These components are built in **parallel sessions**, one per branch (§F), starting from this file. Like GOLD_PLAN.md for gold, they need one spec that fixes the interfaces between them, a global definition of success (§D) and exit criteria per component (§E). Approved by the user on 2026-12-15; the decisions are D-041 in [DECISIONS.md](DECISIONS.md).
+
+**Global success** (the user's definition): all training code exists (models, data transforms, loaders, training loop, evaluation), and it
+- reads gold and runs smoothly;
+- trains on both the IME server and Colab;
+- uses W&B for model versioning and logs correctly;
+- is called through Hydra;
+- is robust to the ablations, especially in the proposed model and its learned edge decays: every ablation is a config change, never a code change, and a new decay (phase 7's included) plugs in and passes the same checks as the existing ones (S12).
+
+**In scope:** every baseline (D-024, D-025: five fitted, MLP, LSTM, Graph WaveNet, MTGNN, AGCRN, DCRNN); a working **v0 of the proposed model**; edge builders and decays for ladder steps 1–5 and the wind features of step 6 (D-037).
 
 **Out of scope (phase 7):** the wind-conditioned decay (it plugs in as a class and a YAML), per-hour propagation, weather nodes (D-019), back-trajectories (D-036). StemGNN and FourierGNN are gated on D-025 (M9c).
 

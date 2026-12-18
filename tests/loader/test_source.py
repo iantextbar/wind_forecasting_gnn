@@ -7,37 +7,17 @@ from dataclasses import replace
 import numpy as np
 import pytest
 import torch
+from model.helpers import batch_at, garbage
 
 from scripts.loader.calendar import encodings, local_hour
 from scripts.loader.fit import fit_loader
 from scripts.loader.ranges import origins
-from scripts.loader.source import GoldSource
 from scripts.loader.view import GoldView
 
 ROUND_TRIP_TOLERANCE = 1e-6
 # An origin in validation: the fit range (train) is untouched by data after it.
 ORIGIN = 1300
 INPUT_FIELDS = ("x", "exists", "wind", "calendar")
-
-
-def _one(source: GoldSource, origin: int):
-    return next(source.batches(np.array([origin]), 1, shuffle=False, generator=None))
-
-
-def _garbage(hours: slice, keys: set[str] | None = None):
-    """A transform replacing ``hours`` of every array (or of ``keys``)."""
-
-    def transform(key: str, array: np.ndarray) -> np.ndarray:
-        if keys is not None and key not in keys:
-            return array
-        array = array.copy()
-        if array.dtype == bool:
-            array[hours] = ~array[hours]
-        else:
-            array[hours] = -7e3
-        return array
-
-    return transform
 
 
 def test_batches_have_the_contract_shapes(
@@ -67,7 +47,7 @@ def test_batches_have_the_contract_shapes(
 def test_inputs_are_the_scaled_window_ending_at_the_origin(
     tune_source, tune_fit, synthetic_view
 ):
-    batch = _one(tune_source, ORIGIN)
+    batch = batch_at(tune_source, [ORIGIN])
     window = slice(ORIGIN - tune_source.dims.lookback + 1, ORIGIN + 1)
     cf = synthetic_view.array("inputs/capacity_factor")[window]
     stats = tune_fit.stats.channels["inputs/capacity_factor"]
@@ -104,7 +84,7 @@ def test_x_is_finite_and_zero_with_share_present_zero_where_missing(
 def test_y_is_the_scaled_training_target_after_the_origin(
     tune_source, tune_fit, synthetic_view
 ):
-    batch = _one(tune_source, ORIGIN)
+    batch = batch_at(tune_source, [ORIGIN])
     horizon = tune_source.dims.horizon
     target = synthetic_view.array("targets/training")[ORIGIN + 1 : ORIGIN + 1 + horizon]
     stats = tune_fit.target
@@ -120,17 +100,17 @@ def test_truncation(make_gold, synthetic_view, make_source, data_config, scale):
     # Fitted on clean gold, so only the batch's own reading is under test.
     cfg = replace(data_config, target_scale=scale)
     fitted = fit_loader(synthetic_view, synthetic_view.split("train"), cfg)
-    clean = _one(make_source(synthetic_view, fitted, target_scale=scale), ORIGIN)
+    clean = batch_at(make_source(synthetic_view, fitted, target_scale=scale), [ORIGIN])
     future = slice(ORIGIN + 1, None)
-    after = GoldView(make_gold(transform=_garbage(future)))
+    after = GoldView(make_gold(transform=garbage(future)))
     targets = slice(ORIGIN + 1, ORIGIN + 1 + data_config.horizon)
     keep = np.ones(len(synthetic_view.time), bool)
     keep[targets] = False
-    beside = GoldView(make_gold(transform=_garbage(keep, {"targets/training"})))
-    inside = GoldView(make_gold(transform=_garbage(targets, {"targets/training"})))
+    beside = GoldView(make_gold(transform=garbage(keep, {"targets/training"})))
+    inside = GoldView(make_gold(transform=garbage(targets, {"targets/training"})))
 
     garbled = {
-        name: _one(make_source(view, fitted, target_scale=scale), ORIGIN)
+        name: batch_at(make_source(view, fitted, target_scale=scale), [ORIGIN])
         for name, view in {"after": after, "beside": beside, "inside": inside}.items()
     }
 
@@ -152,9 +132,7 @@ def test_truncation(make_gold, synthetic_view, make_source, data_config, scale):
 
 def test_the_main_score_target_is_never_read(spy_view, make_gold, make_source):
     source = make_source(spy_view)
-    measured = GoldView(
-        make_gold(transform=_garbage(slice(None), {"targets/measured"}))
-    )
+    measured = GoldView(make_gold(transform=garbage(slice(None), {"targets/measured"})))
     starts = np.arange(source.dims.lookback, 1900, 97)
 
     first = list(source.batches(starts, 8, shuffle=False, generator=None))
@@ -217,7 +195,7 @@ def test_era5_lag_reads_wind_k_hours_back(
         synthetic_view, synthetic_view.split("train"), replace(data_config, **changes)
     )
     source = make_source(synthetic_view, fitted, **changes)
-    batch = _one(source, ORIGIN)
+    batch = batch_at(source, [ORIGIN])
 
     for k, key in enumerate(("weather/u100", "weather/v100")):
         known = synthetic_view.array(key)[ORIGIN - lag]
@@ -240,7 +218,7 @@ def test_lagged_wind_before_gold_is_nan(synthetic_view, make_source, data_config
     source = make_source(synthetic_view, fitted, **changes)
     first = source.dims.lookback - 1
 
-    wind = _one(source, first).wind[0]
+    wind = batch_at(source, [first]).wind[0]
 
     assert torch.isnan(wind[:lag]).all()
     np.testing.assert_array_equal(
@@ -253,7 +231,7 @@ def test_d026_weather_and_local_hour_can_be_features(synthetic_view, make_source
     control = make_source(
         synthetic_view, weather_features=True, local_hour_feature=True
     )
-    batch = _one(control, ORIGIN)
+    batch = batch_at(control, [ORIGIN])
     hour = 2 * np.pi * local_hour(synthetic_view.time[[ORIGIN]])[0] / 24
 
     assert control.feature_names == (
@@ -271,7 +249,7 @@ def test_d026_weather_and_local_hour_can_be_features(synthetic_view, make_source
         ),
     )
     torch.testing.assert_close(
-        batch.x[..., : plain.dims.features], _one(plain, ORIGIN).x
+        batch.x[..., : plain.dims.features], batch_at(plain, [ORIGIN]).x
     )
 
 
@@ -298,6 +276,6 @@ def test_windows_outside_gold_are_refused(tune_source):
     dims, hours = tune_source.dims, tune_source.gold.hours
     for origin in (dims.lookback - 2, hours - dims.horizon):
         with pytest.raises(ValueError, match="origins span"):
-            _one(tune_source, origin)
-    _one(tune_source, dims.lookback - 1)
-    _one(tune_source, hours - dims.horizon - 1)
+            batch_at(tune_source, [origin])
+    batch_at(tune_source, [dims.lookback - 1])
+    batch_at(tune_source, [hours - dims.horizon - 1])

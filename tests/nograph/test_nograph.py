@@ -3,13 +3,13 @@ gold: shapes, node independence, overfitting, no wind unless D-026, no leakage."
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
 from dataclasses import replace
 
 import numpy as np
 import pytest
 import torch
 from hydra.utils import instantiate
+from model.helpers import batch_at, garbage
 from omegaconf import DictConfig, OmegaConf
 from torch import Tensor
 
@@ -56,12 +56,6 @@ def _build(name: str, source: GoldSource, *overrides: str) -> NeuralForecaster:
     return factory(source.dims, source.context)
 
 
-def _batch(source: GoldSource, origins: Sequence[int]) -> Batch:
-    return next(
-        source.batches(np.array(origins), len(origins), shuffle=False, generator=None)
-    )
-
-
 def _forecast(model: NeuralForecaster, batch: Batch) -> Tensor:
     with torch.no_grad():
         return model.eval()(batch)
@@ -82,7 +76,7 @@ def name(request) -> str:
 
 @pytest.mark.parametrize("size", [1, 5])
 def test_forecast_shape_on_gold_batches(name, source, size):
-    batch = _batch(source, range(ORIGIN, ORIGIN + size))
+    batch = batch_at(source, range(ORIGIN, ORIGIN + size))
 
     out = _forecast(_build(name, source), batch)
 
@@ -101,7 +95,7 @@ def test_forecast_shape_on_gold_batches(name, source, size):
 )
 def test_forecast_shape_follows_dims(name, synthetic_view, overrides):
     other = _source(synthetic_view, *overrides)
-    batch = _batch(other, [ORIGIN, ORIGIN + 1])
+    batch = batch_at(other, [ORIGIN, ORIGIN + 1])
 
     out = _forecast(_build(name, other), batch)
 
@@ -111,7 +105,7 @@ def test_forecast_shape_follows_dims(name, synthetic_view, overrides):
 def test_forecast_shape_with_one_lstm_layer(source):
     model = _build("lstm", source, "model.layers=1")
 
-    assert _forecast(model, _batch(source, [ORIGIN])).shape[1] == HORIZON
+    assert _forecast(model, batch_at(source, [ORIGIN])).shape[1] == HORIZON
 
 
 # --- Node independence.
@@ -134,7 +128,7 @@ def _perturb_node(batch: Batch, node: int) -> Batch:
 
 def test_perturbing_one_node_leaves_every_other_unchanged(name, source):
     model = _build(name, source)
-    batch = _batch(source, [ORIGIN, ORIGIN + 7, ORIGIN + 19])
+    batch = batch_at(source, [ORIGIN, ORIGIN + 7, ORIGIN + 19])
     before = _forecast(model, batch)
 
     for j in range(source.dims.nodes):
@@ -146,7 +140,7 @@ def test_perturbing_one_node_leaves_every_other_unchanged(name, source):
 
 def test_forecast_gradients_stay_inside_the_node_in_training_mode(name, source):
     model = _build(name, source).train()
-    batch = _batch(source, [ORIGIN, ORIGIN + 7])
+    batch = batch_at(source, [ORIGIN, ORIGIN + 7])
     x = batch.x.clone().requires_grad_()
     out = model(replace(batch, x=x))
 
@@ -172,7 +166,7 @@ SMALL = {
 
 def test_overfits_a_tiny_problem(name, source):
     model = _build(name, source, *SMALL[name]).train()
-    batch = _batch(source, OVERFIT_ORIGINS)
+    batch = batch_at(source, OVERFIT_ORIGINS)
     assert batch.y_mask.sum() > 100
     optimizer = torch.optim.Adam(model.parameters(), lr=OVERFIT_LR)
 
@@ -202,7 +196,7 @@ class _Unread:
 
 @pytest.mark.parametrize("field", ["wind", "calendar"])
 def test_the_field_is_never_touched(name, source, field):
-    batch = _batch(source, [ORIGIN])
+    batch = batch_at(source, [ORIGIN])
     model = _build(name, source)
 
     out = _forecast(model, replace(batch, **{field: _Unread()}))
@@ -231,7 +225,7 @@ def test_gold_wind_reaches_the_forecast_only_with_weather_features(
     original = _source(synthetic_view, flag)
     changed = _source(other_wind_view, flag)
     model = _build(name, original)
-    batches = [_batch(s, [ORIGIN]) for s in (original, changed)]
+    batches = [batch_at(s, [ORIGIN]) for s in (original, changed)]
     assert not torch.equal(batches[0].wind, batches[1].wind)
 
     before, after = (_forecast(model, b) for b in batches)
@@ -242,28 +236,20 @@ def test_gold_wind_reaches_the_forecast_only_with_weather_features(
 # --- No leakage (MODEL_PLAN S3).
 
 
-def _garbage_after(origin: int) -> Callable[[str, np.ndarray], np.ndarray]:
-    def transform(key: str, array: np.ndarray) -> np.ndarray:
-        array = array.copy()
-        later = slice(origin + 1, None)
-        array[later] = ~array[later] if array.dtype == bool else -7e3
-        return array
-
-    return transform
-
-
 @pytest.fixture(scope="module")
 def truncated_source(make_gold) -> GoldSource:
-    return _source(GoldView(make_gold(_garbage_after(ORIGIN))))
+    return _source(GoldView(make_gold(garbage(slice(ORIGIN + 1, None)))))
 
 
 def test_data_after_the_origin_leaves_the_forecast_unchanged(
     name, source, truncated_source
 ):
     model = _build(name, source)
+    batches = [batch_at(s, [ORIGIN]) for s in (source, truncated_source)]
+    # Otherwise the test would pass without having changed anything after the origin.
+    assert not torch.equal(batches[0].y, batches[1].y)
 
-    before = _forecast(model, _batch(source, [ORIGIN]))
-    after = _forecast(model, _batch(truncated_source, [ORIGIN]))
+    before, after = (_forecast(model, b) for b in batches)
 
     assert torch.equal(after, before)
 
