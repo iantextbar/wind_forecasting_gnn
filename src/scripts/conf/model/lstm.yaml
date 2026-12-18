@@ -1,0 +1,5 @@
+# LSTM baseline without a graph (M8). Starting values, not tuned yet.
+_target_: scripts.models.nograph.lstm.LSTM
+hidden_size: 64
+layers: 2
+dropout: 0.1

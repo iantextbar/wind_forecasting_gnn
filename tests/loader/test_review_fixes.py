@@ -7,17 +7,13 @@ from dataclasses import replace
 import numpy as np
 import pytest
 import torch
+from model.helpers import batch_at
 
 from scripts.loader.device import to_device
 from scripts.loader.fit import fit_loader
 from scripts.loader.ranges import origins
 from scripts.loader.transforms import MwNodeZ, capacity_history
 from scripts.loader.view import GoldView
-
-
-def _batch(source, origin: int):
-    return next(source.batches(np.array([origin]), 1, shuffle=False, generator=None))
-
 
 # --- only input channels reach x, only the training target reaches y -------------
 
@@ -122,8 +118,8 @@ def test_mw_targets_are_masked_until_the_capacity_is_known(
     node = late_capacity_view.node_ids.index("NE_D")
     others = [n for n in range(source.dims.nodes) if n != node]
 
-    before = _batch(source, FIRST_CAPACITY - 1)
-    at = _batch(source, FIRST_CAPACITY)
+    before = batch_at(source, [FIRST_CAPACITY - 1])
+    at = batch_at(source, [FIRST_CAPACITY])
 
     assert not before.y_mask[..., node].any()
     assert (before.y[..., node] == 0).all()
@@ -140,7 +136,7 @@ def test_cf_targets_do_not_depend_on_a_known_capacity(late_capacity_view, make_s
     targets = slice(origin + 1, origin + 1 + source.dims.horizon)
     finite = np.isfinite(late_capacity_view.array("targets/training")[targets, node])
 
-    batch = _batch(source, origin)
+    batch = batch_at(source, [origin])
 
     assert finite.any()
     np.testing.assert_array_equal(batch.y_mask[0, :, node], finite)
@@ -153,7 +149,7 @@ def test_a_short_history_node_keeps_its_mw_targets(synthetic_view, make_source):
     cf = synthetic_view.array("targets/training")[:, node]
     first = int(np.argmax(np.isfinite(cf)))
 
-    batch = _batch(source, first - 1)
+    batch = batch_at(source, [first - 1])
 
     np.testing.assert_array_equal(
         batch.y_mask[0, :, node], np.isfinite(cf[first : first + source.dims.horizon])
@@ -325,7 +321,7 @@ def test_every_training_origin_has_a_usable_target(
     )
 
     every = origins(one_late_node, part, *window, require_target=False)
-    usable = [bool(_batch(source, t).y_mask.any()) for t in every]
+    usable = [bool(batch_at(source, [t]).y_mask.any()) for t in every]
     np.testing.assert_array_equal(kept, every[usable])
 
 

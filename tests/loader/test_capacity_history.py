@@ -6,6 +6,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import torch
+from model.helpers import batch_at
 
 from scripts.loader.ranges import origins
 from scripts.loader.transforms import (
@@ -136,7 +137,5 @@ def test_the_batch_carries_the_history_at_the_origin(
     assert last[0] > 0.2 and torch.isfinite(batch.x).all()
     assert last[2] < last[0]  # sixty hours on, the average has caught up
     # Nothing in the window before the step sees it.
-    before = next(
-        tune_source.batches(np.array([699]), 1, shuffle=False, generator=None)
-    )
+    before = batch_at(tune_source, [699])
     assert before.x[0, :, node, short].abs().max() < 1e-6

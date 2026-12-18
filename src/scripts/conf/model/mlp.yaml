@@ -1,0 +1,5 @@
+# MLP baseline without a graph (M8). Starting values, not tuned yet.
+_target_: scripts.models.nograph.mlp.MLP
+# Width of each hidden layer, input side first.
+hidden_sizes: [256, 256]
+dropout: 0.1
