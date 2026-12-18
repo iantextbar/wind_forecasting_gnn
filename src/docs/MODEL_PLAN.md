@@ -11,7 +11,7 @@
 | M4 training engine | `model-train` | `Done` 2026-12-17 (built 2026-12-16; its review is still to do) |
 | M5 evaluation, M7 fitted baselines | `model-eval` | `Not started` |
 | M6 runs: Hydra, W&B, environments | `model-runs` | `Not started` |
-| M8 no-graph neural baselines | `model-nograph` | `Not started` |
+| M8 no-graph neural baselines | `model-nograph` | `Done` 2026-12-17 (built 2026-12-16; its review is still to do) |
 | M9 GNN baselines (Graph WaveNet, MTGNN) | `model-gnn-conv` | `Not started` |
 | M9 GNN baselines (AGCRN, DCRNN) | `model-gnn-rnn` | `Not started` |
 | M9c spectral candidates (StemGNN, FourierGNN) | `model-gnn-spectral` | `Open`: waits on D-025, due Dec 19 |
@@ -36,6 +36,11 @@
   - *Code review* found six things. Four fixed before the merge: `cross_km` on calm or missing wind, the one-hour sample behind k and the kernel width, unstable distance ties, a duplicated test helper. **The other two are for M6:**
     - call `check_pairing(builder, decay)` where the run builds them or in config validation (today a wind decay without wind features fails only at the first batch), and build edges as `instantiate(cfg.edges, _partial_=True)(context)` (a plain `instantiate` turns `StaticContext` into a DictConfig);
     - give the dev subset its own `distance_topk` k: it has 20 Northeast nodes, so the committed k = 22 makes step 2 fully connected there.
+- **M8 no-graph neural baselines** (2026-12-17; `uv run pytest` on the tree with M4: 976 passed, 6 skipped. One skip is by design and five are real-gold tests with no gold in the worktree; with `WIND_GNN_DATA_ROOT` set, the M8 and real-gold tests give 38 passed). Every exit criterion of §E is met (`tests/nograph/test_nograph.py`):
+  - *Shapes, node independence, overfitting:* `[B, H, N]` from synthetic batches; perturbing one node leaves every other's forecast unchanged, and no gradient crosses nodes in training mode; both models overfit a tiny problem.
+  - *Wind and calendar:* neither field is read, gold wind reaches a forecast only with `data.weather_features`, and data after the origin leaves the forecast unchanged.
+  - *No graph:* a builder or decay other than `none` is refused, so a run can't be recorded with a graph it never saw.
+  - `mlp.yaml` and `lstm.yaml` hold starting values, not tuned.
 
 ## Context
 Gold is finished and merged into `main` (PR #12, [GOLD_PLAN.md](GOLD_PLAN.md), D-040). What remains of ROADMAP phase 5 is the loader, edge builders, training loop, masked evaluation, dev mode, run logging and skipping, and an end-to-end smoke test. Phases 6 (baselines) and 7 (proposed model) then need the model code.
